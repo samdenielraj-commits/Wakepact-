@@ -1,8 +1,6 @@
 name: Build Android APK
 # trigger
 
-
-
 on:
   push:
     branches: [ "main", "master" ]
@@ -32,4 +30,3 @@ jobs:
         with:
           name: WakePact-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
-          
