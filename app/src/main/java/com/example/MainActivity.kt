@@ -35,6 +35,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.Alarm
+import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.HourglassEmpty
@@ -43,6 +44,7 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Alarm
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.HourglassTop
@@ -101,6 +103,8 @@ import com.example.ui.screens.FriendEditorSheet
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.StopwatchScreen
 import com.example.ui.screens.TimerScreen
+import com.example.ui.screens.tools.ActiveTool
+import com.example.ui.screens.tools.ToolsScreen
 import com.example.ui.theme.LocalSemanticColors
 import com.example.ui.theme.WakePactTheme
 import com.example.util.TimeUtils
@@ -117,15 +121,16 @@ enum class WakePactTab(
     CLOCK("clock", "Clock", Icons.Rounded.Schedule, Icons.Outlined.Schedule),
     STOPWATCH("stopwatch", "Stopwatch", Icons.Rounded.Timer, Icons.Outlined.Timer),
     TIMER("timer", "Timer", Icons.Rounded.HourglassTop, Icons.Outlined.HourglassEmpty),
+    TOOLS("tools", "Tools", Icons.Rounded.GridView, Icons.Outlined.GridView),
     BUDDIES("buddies", "Buddies", Icons.Rounded.Group, Icons.Outlined.Group),
     ACTIVITY("activity", "Activity", Icons.Rounded.History, Icons.Outlined.History),
     SETTINGS("settings", "Settings", Icons.Rounded.Settings, Icons.Outlined.Settings);
 
     val isUtilityScreen: Boolean
-        get() = this == ACTIVITY || this == SETTINGS
+        get() = this == BUDDIES || this == ACTIVITY || this == SETTINGS
 
     companion object {
-        val bottomBarTabs: List<WakePactTab> = listOf(ALARMS, CLOCK, STOPWATCH, TIMER, BUDDIES)
+        val bottomBarTabs: List<WakePactTab> = listOf(ALARMS, CLOCK, STOPWATCH, TIMER, TOOLS)
     }
 }
 
@@ -176,6 +181,9 @@ private fun WakePactRoot(
     val worldClockZones by viewModel.worldClockZones.collectAsStateWithLifecycle()
     val stopwatchState by viewModel.stopwatchState.collectAsStateWithLifecycle()
     val timerState by viewModel.timerState.collectAsStateWithLifecycle()
+    val calcHistory by viewModel.calcHistory.collectAsStateWithLifecycle()
+    val calendarData by viewModel.calendarData.collectAsStateWithLifecycle()
+    val exchangeState by viewModel.exchangeState.collectAsStateWithLifecycle()
     val ringingState by AlarmRingingStateHolder.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -184,6 +192,7 @@ private fun WakePactRoot(
 
     var currentTab by remember { mutableStateOf(WakePactTab.ALARMS) }
     var lastPrimaryTab by remember { mutableStateOf(WakePactTab.ALARMS) }
+    var activeTool by remember { mutableStateOf<ActiveTool?>(null) }
     var showAlarmEditor by remember { mutableStateOf(false) }
     var editingAlarm by remember { mutableStateOf<AlarmEntity?>(null) }
     var showFriendEditor by remember { mutableStateOf(false) }
@@ -200,6 +209,9 @@ private fun WakePactRoot(
     }
 
     val navigateTo: (WakePactTab) -> Unit = { tab ->
+        if (tab == WakePactTab.TOOLS && currentTab == WakePactTab.TOOLS) {
+            activeTool = null
+        }
         if (!tab.isUtilityScreen) {
             lastPrimaryTab = tab
         }
@@ -272,14 +284,14 @@ private fun WakePactRoot(
             contentWindowInsets = WindowInsets.safeDrawing,
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             topBar = {
-                if (!useRail) {
-                    CompactTopUtilityBar(
-                        currentTab = currentTab,
-                        onBack = { currentTab = lastPrimaryTab },
-                        onOpenActivity = { navigateTo(WakePactTab.ACTIVITY) },
-                        onOpenSettings = { navigateTo(WakePactTab.SETTINGS) },
-                    )
-                }
+                CompactTopUtilityBar(
+                    currentTab = currentTab,
+                    showUtilityIcons = !useRail,
+                    onBack = { currentTab = lastPrimaryTab },
+                    onOpenBuddies = { navigateTo(WakePactTab.BUDDIES) },
+                    onOpenActivity = { navigateTo(WakePactTab.ACTIVITY) },
+                    onOpenSettings = { navigateTo(WakePactTab.SETTINGS) },
+                )
             },
             bottomBar = {
                 if (!useRail) {
@@ -574,6 +586,23 @@ private fun WakePactRoot(
                                     contentPadding = screenPadding,
                                 )
                             }
+                            WakePactTab.TOOLS -> {
+                                ToolsScreen(
+                                    activeTool = activeTool,
+                                    onSelectTool = { activeTool = it },
+                                    calendarData = calendarData,
+                                    onAddCalendarNote = viewModel::addCalendarNote,
+                                    onDeleteCalendarNote = viewModel::deleteCalendarNote,
+                                    onImportCalendarJson = viewModel::importCalendarJson,
+                                    onExportCalendarJson = viewModel::exportCalendarJson,
+                                    calcHistory = calcHistory,
+                                    onSaveCalculation = viewModel::saveCalculation,
+                                    onClearCalcHistory = viewModel::clearCalcHistory,
+                                    exchangeState = exchangeState,
+                                    onRefreshExchangeRates = viewModel::refreshExchangeRates,
+                                    contentPadding = screenPadding,
+                                )
+                            }
                             WakePactTab.BUDDIES -> {
                                 BuddiesScreen(
                                     uiState = uiState,
@@ -668,7 +697,9 @@ private fun WakePactRoot(
 @Composable
 private fun CompactTopUtilityBar(
     currentTab: WakePactTab,
+    showUtilityIcons: Boolean,
     onBack: () -> Unit,
+    onOpenBuddies: () -> Unit,
     onOpenActivity: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
@@ -680,11 +711,11 @@ private fun CompactTopUtilityBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
-                .height(52.dp)
+                .height(56.dp)
                 .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (currentTab.isUtilityScreen) {
+            if (showUtilityIcons && currentTab.isUtilityScreen) {
                 IconButton(
                     onClick = onBack,
                     modifier = Modifier.testTag("top_bar_back_button"),
@@ -699,44 +730,78 @@ private fun CompactTopUtilityBar(
                 Spacer(modifier = Modifier.size(12.dp))
             }
 
-            Text(
-                text = if (currentTab == WakePactTab.ALARMS) "SR WakePact" else currentTab.label,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onBackground,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+            Column(
                 modifier = Modifier.weight(1f),
-            )
-
-            IconButton(
-                onClick = onOpenActivity,
-                modifier = Modifier.testTag("top_nav_activity"),
+                verticalArrangement = Arrangement.Center,
             ) {
-                Icon(
-                    imageVector = if (currentTab == WakePactTab.ACTIVITY) Icons.Rounded.History else Icons.Outlined.History,
-                    contentDescription = "Activity log",
-                    tint = if (currentTab == WakePactTab.ACTIVITY) {
-                        MaterialTheme.colorScheme.primary
+                Text(
+                    text = if (currentTab == WakePactTab.ALARMS) {
+                        AppInfo.APP_NAME
                     } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
+                        "${AppInfo.APP_NAME} · ${currentTab.label}"
                     },
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "Created by ${AppInfo.APP_CREATOR}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("header_creator_credit"),
                 )
             }
 
-            IconButton(
-                onClick = onOpenSettings,
-                modifier = Modifier.testTag("top_nav_settings"),
-            ) {
-                Icon(
-                    imageVector = if (currentTab == WakePactTab.SETTINGS) Icons.Rounded.Settings else Icons.Outlined.Settings,
-                    contentDescription = "Settings",
-                    tint = if (currentTab == WakePactTab.SETTINGS) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                )
+            if (showUtilityIcons) {
+                IconButton(
+                    onClick = onOpenBuddies,
+                    modifier = Modifier.testTag("top_nav_buddies"),
+                ) {
+                    Icon(
+                        imageVector = if (currentTab == WakePactTab.BUDDIES) Icons.Rounded.Group else Icons.Outlined.Group,
+                        contentDescription = "Trusted buddies",
+                        tint = if (currentTab == WakePactTab.BUDDIES) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                }
+
+                IconButton(
+                    onClick = onOpenActivity,
+                    modifier = Modifier.testTag("top_nav_activity"),
+                ) {
+                    Icon(
+                        imageVector = if (currentTab == WakePactTab.ACTIVITY) Icons.Rounded.History else Icons.Outlined.History,
+                        contentDescription = "Activity log",
+                        tint = if (currentTab == WakePactTab.ACTIVITY) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                }
+
+                IconButton(
+                    onClick = onOpenSettings,
+                    modifier = Modifier.testTag("top_nav_settings"),
+                ) {
+                    Icon(
+                        imageVector = if (currentTab == WakePactTab.SETTINGS) Icons.Rounded.Settings else Icons.Outlined.Settings,
+                        contentDescription = "Settings",
+                        tint = if (currentTab == WakePactTab.SETTINGS) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                }
             }
         }
     }

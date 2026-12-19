@@ -17,7 +17,11 @@ import com.example.data.AlarmEntity
 import com.example.data.AlertEventType
 import com.example.data.AlertLogEntity
 import com.example.data.AppPreferences
+import com.example.data.CalcHistoryEntry
+import com.example.data.CalendarUiData
 import com.example.data.FriendEntity
+import com.example.tools.CalendarRulesEngine
+import com.example.tools.ExchangeRateState
 import com.example.ui.theme.ThemeMode
 import com.example.util.TimeUtils
 import kotlinx.coroutines.Dispatchers
@@ -71,6 +75,29 @@ class WakePactViewModel(application: Application) : AndroidViewModel(application
     val worldClockZones: StateFlow<List<String>> = app.timeToolsController.worldClockZones
     val stopwatchState: StateFlow<StopwatchUiState> = app.timeToolsController.stopwatch
     val timerState: StateFlow<TimerUiState> = app.timeToolsController.timer
+
+    val calcHistory: StateFlow<List<CalcHistoryEntry>> = app.utilityToolsStore.calcHistoryFlow
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList(),
+        )
+
+    val calendarData: StateFlow<CalendarUiData> = app.calendarStore.calendarDataFlow
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = CalendarUiData(),
+        )
+
+    private val _exchangeState = MutableStateFlow(ExchangeRateState())
+    val exchangeState: StateFlow<ExchangeRateState> = _exchangeState
+
+    init {
+        viewModelScope.launch {
+            _exchangeState.value = app.exchangeRateRepository.loadCached()
+        }
+    }
 
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val messages: SharedFlow<String> = _messages.asSharedFlow()
@@ -408,4 +435,80 @@ class WakePactViewModel(application: Application) : AndroidViewModel(application
     fun resetTimer() = app.timeToolsController.resetTimer()
     fun addOneMinuteToTimer() = app.timeToolsController.addOneMinuteToTimer()
     fun dismissTimerAlert() = app.timeToolsController.dismissTimerAlert()
+
+    // ---- Utility Tools (Calculator & Exchange Rate) ----
+    fun saveCalculation(expression: String, result: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            app.utilityToolsStore.appendCalcHistory(expression, result)
+        }
+    }
+
+    fun clearCalcHistory() {
+        viewModelScope.launch(Dispatchers.IO) {
+            app.utilityToolsStore.clearCalcHistory()
+            _messages.emit("Calculator history cleared")
+        }
+    }
+
+    fun refreshExchangeRates() {
+        if (_exchangeState.value.isLoading) return
+        _exchangeState.value = _exchangeState.value.copy(isLoading = true, errorMessage = null)
+        viewModelScope.launch {
+            val updated = app.exchangeRateRepository.refreshRates()
+            _exchangeState.value = updated
+        }
+    }
+
+    // ---- Calendar Tool ----
+    fun addCalendarNote(dateKey: String, note: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            app.calendarStore.addNote(dateKey, note)
+            _messages.emit("Note saved for $dateKey")
+        }
+    }
+
+    fun deleteCalendarNote(dateKey: String, index: Int) {
+        viewModelScope.launch(Dispatchers.IO) {
+            app.calendarStore.deleteNote(dateKey, index)
+            _messages.emit("Note deleted")
+        }
+    }
+
+    fun importCalendarJson(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val raw = runCatching {
+                app.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                    ?: throw IllegalStateException("Could not read JSON file")
+            }.getOrElse { err ->
+                _messages.emit(err.message ?: "Could not open JSON file")
+                return@launch
+            }
+
+            if (raw.length > 1_000_000) {
+                _messages.emit("JSON file is too large (max 1 MB)")
+                return@launch
+            }
+
+            val result = app.calendarStore.importJson(raw)
+            result.onSuccess { msg -> _messages.emit(msg) }
+                .onFailure { err -> _messages.emit(err.message ?: "Invalid JSON format") }
+        }
+    }
+
+    fun exportCalendarJson(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = runCatching {
+                val snapshot = app.calendarStore.getSnapshot()
+                val payload = CalendarRulesEngine.toExportJson(
+                    rules = snapshot.rules,
+                    notesByDate = snapshot.notesByDate,
+                )
+                app.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use {
+                    it.write(payload)
+                } ?: throw IllegalStateException("Could not write JSON file")
+            }
+            result.onSuccess { _messages.emit("Exported specialDaysRules.json") }
+                .onFailure { err -> _messages.emit(err.message ?: "Export failed") }
+        }
+    }
 }

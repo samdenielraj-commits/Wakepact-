@@ -1,0 +1,40 @@
+{
+  "fixedAnnual": [
+    { "monthDay": "01-01", "name": "New Year's Day / ஆங்கிலப் புத்தாண்டு", "type": "holiday" },
+    { "monthDay": "01-12", "name": "National Youth Day / தேசிய இளைஞர் தினம்", "type": "observance" },
+    { "monthDay": "01-26", "name": "Republic Day / குடியரசு தினம்", "type": "holiday" },
+    { "monthDay": "02-28", "name": "National Science Day / தேசிய அறிவியல் தினம்", "type": "observance" },
+    { "monthDay": "03-08", "name": "International Women's Day / சர்வதேச மகளிர் தினம்", "type": "observance" },
+    { "monthDay": "04-14", "name": "Dr. B.R. Ambedkar Jayanti / அம்பேத்கர் ஜெயந்தி", "type": "holiday" },
+    { "monthDay": "05-01", "name": "May Day / உழைப்பாளர் தினம்", "type": "holiday" },
+    { "monthDay": "06-05", "name": "World Environment Day / உலக சுற்றுச்சூழல் தினம்", "type": "observance" },
+    { "monthDay": "08-15", "name": "Independence Day / சுதந்திர தினம்", "type": "holiday" },
+    { "monthDay": "09-05", "name": "Teachers' Day / ஆசிரியர் தினம்", "type": "observance" },
+    { "monthDay": "10-02", "name": "Gandhi Jayanthi / காந்தி ஜெயந்தி", "type": "holiday" },
+    { "monthDay": "11-01", "name": "Tamil Nadu Day / தமிழ்நாடு நாள்", "type": "observance" },
+    { "monthDay": "11-14", "name": "Children's Day / குழந்தைகள் தினம்", "type": "observance" },
+    { "monthDay": "12-25", "name": "Christmas / கிறிஸ்துமஸ்", "type": "holiday" }
+  ],
+  "nthWeekday": [
+    { "month": 5, "weekday": 0, "nth": 2, "name": "Mother's Day / அன்னையர் தினம்" },
+    { "month": 6, "weekday": 0, "nth": 3, "name": "Father's Day / தந்தையர் தினம்" }
+  ],
+  "byYear": {
+    "2027": {
+      "2027-01-15": "Pongal / பொங்கல்",
+      "2027-01-16": "Thiruvalluvar Day / திருவள்ளுவர் தினம்",
+      "2027-01-17": "Uzhavar Thirunal / உழவர் திருநாள்",
+      "2027-01-22": "Thaipusam / தைப்பூசம்",
+      "2027-03-10": "Ramzan (Idu'l Fitr) / ரம்ஜான்",
+      "2027-03-26": "Good Friday / புனித வெள்ளி",
+      "2027-04-14": "Tamil New Year's Day / தமிழ்ப் புத்தாண்டு",
+      "2027-05-17": "Bakrid / பக்ரீத்",
+      "2027-06-15": "Muharram / மொஹர்ரம்",
+      "2027-08-25": "Krishna Jayanthi / கிருஷ்ண ஜெயந்தி",
+      "2027-09-04": "Vinayakar Chathurthi / விநாயகர் சதுர்த்தி",
+      "2027-10-08": "Ayutha Pooja / ஆயுத பூஜை",
+      "2027-10-09": "Vijaya Dasami / விஜயதசமி",
+      "2027-10-28": "Deepavali / தீபாவளி"
+    }
+  }
+}

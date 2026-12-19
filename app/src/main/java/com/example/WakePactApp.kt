@@ -9,10 +9,13 @@ import com.example.alarm.AlarmRingingController
 import com.example.alarm.AlarmScheduler
 import com.example.alarm.FriendAlertDispatcher
 import com.example.alarm.TimeToolsController
+import com.example.data.CalendarStore
 import com.example.data.SettingsPreferences
 import com.example.data.TimeToolsStore
+import com.example.data.UtilityToolsStore
 import com.example.data.WakePactDatabase
 import com.example.data.WakePactRepository
+import com.example.tools.ExchangeRateRepository
 
 class WakePactApp : Application() {
 
@@ -40,6 +43,15 @@ class WakePactApp : Application() {
     lateinit var timeToolsController: TimeToolsController
         private set
 
+    lateinit var utilityToolsStore: UtilityToolsStore
+        private set
+
+    lateinit var exchangeRateRepository: ExchangeRateRepository
+        private set
+
+    lateinit var calendarStore: CalendarStore
+        private set
+
     override fun onCreate() {
         super.onCreate()
         database = WakePactDatabase.getInstance(this)
@@ -54,6 +66,9 @@ class WakePactApp : Application() {
         ringingController = AlarmRingingController(this)
         timeToolsStore = TimeToolsStore(this)
         timeToolsController = TimeToolsController(this, timeToolsStore)
+        utilityToolsStore = UtilityToolsStore(this)
+        exchangeRateRepository = ExchangeRateRepository(utilityToolsStore)
+        calendarStore = CalendarStore(this)
         createNotificationChannels()
     }
 
