@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">WakePact</string>
+    <string name="notification_channel_alarm_name">Wake-up Alarms</string>
+    <string name="notification_channel_alarm_desc">Full-screen ringing alarms with wake-up check countdowns</string>
+    <string name="notification_channel_alert_name">Friend Alert Status</string>
+    <string name="notification_channel_alert_desc">Updates when a missed alarm triggers a message to your trusted friend</string>
+    <string name="default_alert_template">Hey {name}, I missed my {time} alarm ({label}). Please call or text to make sure I\'m awake!</string>
+    <string name="default_all_clear_template">Hey {name}, false alarm — I\'m awake now! Thanks for having my back.</string>
+</resources>

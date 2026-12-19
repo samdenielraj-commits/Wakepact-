@@ -1,0 +1,6 @@
+{
+  "name": "WakePact",
+  "description": "Smart alarm clock that alerts a trusted friend via SMS if you miss your wake-up alarm.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
