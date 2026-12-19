@@ -67,6 +67,8 @@ class AlarmRingingController(
     private var currentChallengeType: String = ChallengeType.HOLD
     private var currentCustomMessage: String = ""
     private var currentVibrate: Boolean = true
+    private var currentToneId: String = AlarmToneCatalog.DEFAULT_TONE_ID
+    private var currentCustomToneUri: String = ""
     private var resolvedFriend: FriendEntity? = null
     private var resolvedMessage: String = ""
     private var escalationAlreadyFired: Boolean = false
@@ -84,6 +86,9 @@ class AlarmRingingController(
         currentChallengeType = extras?.getString(AlarmScheduler.EXTRA_CHALLENGE_TYPE) ?: ChallengeType.HOLD
         currentCustomMessage = extras?.getString(AlarmScheduler.EXTRA_CUSTOM_MESSAGE).orEmpty()
         currentVibrate = extras?.getBoolean(AlarmScheduler.EXTRA_VIBRATE, true) ?: true
+        currentToneId = extras?.getString(AlarmScheduler.EXTRA_TONE_ID)
+            ?.takeIf { it.isNotBlank() } ?: AlarmToneCatalog.DEFAULT_TONE_ID
+        currentCustomToneUri = extras?.getString(AlarmScheduler.EXTRA_CUSTOM_TONE_URI).orEmpty()
         escalationAlreadyFired = false
         isActive = true
 
@@ -92,7 +97,7 @@ class AlarmRingingController(
 
         acquireWakeLock()
 
-        val audioStatus = toneEngine.startLoopingAlarm()
+        val audioStatus = toneEngine.startLoopingAlarm(currentToneId, currentCustomToneUri)
         if (currentVibrate) startVibration()
 
         AlarmRingingStateHolder.update(
@@ -109,6 +114,7 @@ class AlarmRingingController(
                 challengeType = currentChallengeType,
                 escalationStage = EscalationStage.COUNTDOWN,
                 audioStatus = audioStatus,
+                toneId = currentToneId,
             )
         )
 
@@ -385,6 +391,8 @@ class AlarmRingingController(
             challengeType = currentChallengeType,
             customMessage = currentCustomMessage,
             vibrate = currentVibrate,
+            toneId = currentToneId,
+            customToneUri = currentCustomToneUri,
         )
         scope.launch(Dispatchers.IO) {
             val remainingText = if (currentIsTestAlarm) "10 sec (test)" else "$currentSnoozeMinutes min"

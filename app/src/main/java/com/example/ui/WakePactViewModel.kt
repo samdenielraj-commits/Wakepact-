@@ -1,13 +1,18 @@
 package com.example.ui
 
 import android.app.Application
+import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.WakePactApp
+import com.example.alarm.AlarmToneCatalog
 import com.example.alarm.AlertDispatchResult
 import com.example.alarm.PermissionHelper
 import com.example.alarm.ReadinessStatus
 import com.example.alarm.ServerHealthResult
+import com.example.alarm.StopwatchUiState
+import com.example.alarm.TimerUiState
 import com.example.data.AlarmEntity
 import com.example.data.AlertEventType
 import com.example.data.AlertLogEntity
@@ -27,6 +32,8 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.Calendar
 
 data class MainUiState(
@@ -58,6 +65,12 @@ class WakePactViewModel(application: Application) : AndroidViewModel(application
 
     private val _serverHealth = MutableStateFlow<ServerHealthResult?>(null)
     val serverHealth: StateFlow<ServerHealthResult?> = _serverHealth
+
+    val previewingToneId: StateFlow<String?> = app.ringingController.toneEngine.previewingToneId
+
+    val worldClockZones: StateFlow<List<String>> = app.timeToolsController.worldClockZones
+    val stopwatchState: StateFlow<StopwatchUiState> = app.timeToolsController.stopwatch
+    val timerState: StateFlow<TimerUiState> = app.timeToolsController.timer
 
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val messages: SharedFlow<String> = _messages.asSharedFlow()
@@ -142,6 +155,8 @@ class WakePactViewModel(application: Application) : AndroidViewModel(application
             label = sourceAlarm?.label?.let { "Test: $it" } ?: "Test Wake-Up Alarm",
             challengeType = sourceAlarm?.challengeType ?: uiState.value.preferences.defaultChallengeType,
             customMessage = sourceAlarm?.customMessage.orEmpty(),
+            toneId = sourceAlarm?.toneId ?: AlarmToneCatalog.DEFAULT_TONE_ID,
+            customToneUri = sourceAlarm?.customToneUri.orEmpty(),
         )
         _testAlarmSecondsLeft.value = delaySeconds.toInt()
         testCountdownJob = viewModelScope.launch {
@@ -156,6 +171,98 @@ class WakePactViewModel(application: Application) : AndroidViewModel(application
 
     fun playTestTone() {
         app.ringingController.playTestTone()
+    }
+
+    fun previewTone(toneId: String, customToneUri: String = "") {
+        app.ringingController.toneEngine.previewTone(toneId, customToneUri)
+    }
+
+    fun stopTonePreview() {
+        app.ringingController.toneEngine.stopPreview()
+    }
+
+    fun importCustomTone(
+        uri: Uri,
+        onImported: (fileUri: String, displayName: String) -> Unit,
+    ) {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val resolver = app.contentResolver
+                    var displayName = "Custom Tone"
+                    var declaredSize = -1L
+                    resolver.query(
+                        uri,
+                        arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+                        null,
+                        null,
+                        null,
+                    )?.use { cursor ->
+                        if (cursor.moveToFirst()) {
+                            val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                            if (nameIdx >= 0) {
+                                cursor.getString(nameIdx)?.takeIf { it.isNotBlank() }?.let {
+                                    displayName = it
+                                }
+                            }
+                            val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                            if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
+                                declaredSize = cursor.getLong(sizeIdx)
+                            }
+                        }
+                    }
+
+                    val maxBytes = 5L * 1024L * 1024L
+                    if (declaredSize > maxBytes) {
+                        throw IllegalArgumentException("Audio file must be 5 MB or smaller")
+                    }
+
+                    val ext = displayName.substringAfterLast('.', "mp3")
+                        .lowercase()
+                        .filter { it.isLetterOrDigit() }
+                        .take(5)
+                        .ifBlank { "mp3" }
+                    val cleanLabel = displayName.substringBeforeLast('.')
+                        .replace('_', ' ')
+                        .trim()
+                        .take(32)
+                        .ifBlank { "Custom Tone" }
+
+                    val targetDir = File(app.filesDir, "custom_tones").apply { mkdirs() }
+                    val outFile = File(targetDir, "tone_${System.currentTimeMillis()}.$ext")
+
+                    resolver.openInputStream(uri)?.use { input ->
+                        outFile.outputStream().use { output ->
+                            val buffer = ByteArray(8192)
+                            var total = 0L
+                            while (true) {
+                                val read = input.read(buffer)
+                                if (read <= 0) break
+                                total += read
+                                if (total > maxBytes) {
+                                    outFile.delete()
+                                    throw IllegalArgumentException("Audio file must be 5 MB or smaller")
+                                }
+                                output.write(buffer, 0, read)
+                            }
+                            if (total == 0L) {
+                                outFile.delete()
+                                throw IllegalArgumentException("Selected audio file is empty")
+                            }
+                        }
+                    } ?: throw IllegalStateException("Could not read selected audio file")
+
+                    Uri.fromFile(outFile).toString() to cleanLabel
+                }
+            }
+
+            result.onSuccess { (fileUri, displayName) ->
+                onImported(fileUri, displayName)
+                _messages.emit("Loaded tone: $displayName")
+            }.onFailure { err ->
+                _messages.emit(err.message ?: "Could not load audio file")
+            }
+        }
     }
 
     fun cancelTestAlarm() {
@@ -196,7 +303,7 @@ class WakePactViewModel(application: Application) : AndroidViewModel(application
                 cal.get(Calendar.MINUTE),
                 uiState.value.preferences.use24HourFormat,
             )
-            val text = "Hey ${friend.name}! This is a quick test from WakePact to verify you can receive my missed-alarm alerts ($timeStr)."
+            val text = "Hey ${friend.name}! This is a quick test from SR WakePact to verify you can receive my missed-alarm alerts ($timeStr)."
             val result = dispatcher.sendAlertMessage(
                 alarmId = null,
                 alarmLabel = "Test Ping",
@@ -281,4 +388,24 @@ class WakePactViewModel(application: Application) : AndroidViewModel(application
             _messages.emit(result.message)
         }
     }
+
+    // ---- World Clock ----
+    fun addWorldClockZone(zoneId: String) = app.timeToolsController.addWorldClockZone(zoneId)
+    fun removeWorldClockZone(zoneId: String) = app.timeToolsController.removeWorldClockZone(zoneId)
+    fun resetWorldClockDefaults() = app.timeToolsController.resetWorldClockDefaults()
+
+    // ---- Stopwatch ----
+    fun startOrResumeStopwatch() = app.timeToolsController.startOrResumeStopwatch()
+    fun pauseStopwatch() = app.timeToolsController.pauseStopwatch()
+    fun recordLap() = app.timeToolsController.recordLap()
+    fun resetStopwatch() = app.timeToolsController.resetStopwatch()
+
+    // ---- Timer ----
+    fun setTimerDuration(durationMs: Long) = app.timeToolsController.setTimerDuration(durationMs)
+    fun setTimerTone(toneId: String) = app.timeToolsController.setTimerTone(toneId)
+    fun startOrResumeTimer() = app.timeToolsController.startOrResumeTimer()
+    fun pauseTimer() = app.timeToolsController.pauseTimer()
+    fun resetTimer() = app.timeToolsController.resetTimer()
+    fun addOneMinuteToTimer() = app.timeToolsController.addOneMinuteToTimer()
+    fun dismissTimerAlert() = app.timeToolsController.dismissTimerAlert()
 }

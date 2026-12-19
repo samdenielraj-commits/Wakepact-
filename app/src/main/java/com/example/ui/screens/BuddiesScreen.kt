@@ -248,7 +248,7 @@ fun BuddiesScreen(
                         FriendAlertDispatcher.openSmsComposer(
                             context,
                             friend.phone,
-                            "Hey ${friend.name}, I added you as my WakePact alarm buddy!",
+                            "Hey ${friend.name}, I added you as my SR WakePact alarm buddy!",
                         )
                     },
                     onCall = { FriendAlertDispatcher.openDialer(context, friend.phone) },

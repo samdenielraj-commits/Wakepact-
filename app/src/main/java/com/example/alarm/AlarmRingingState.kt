@@ -33,6 +33,7 @@ data class ActiveRingingState(
     val escalationDetail: String = "",
     val allClearSent: Boolean = false,
     val audioStatus: AlarmAudioStatus = AlarmAudioStatus.LOCKED,
+    val toneId: String = AlarmToneCatalog.DEFAULT_TONE_ID,
 )
 
 object AlarmRingingStateHolder {

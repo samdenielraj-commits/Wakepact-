@@ -6,6 +6,8 @@ import android.media.AudioFocusRequest
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
+import android.media.MediaPlayer
+import android.net.Uri
 import android.os.Build
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -16,6 +18,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import java.io.File
 import kotlin.math.PI
 import kotlin.math.sin
 
@@ -26,10 +29,9 @@ enum class AlarmAudioStatus(val label: String) {
 }
 
 /**
- * Self-contained PCM alarm chime synthesizer using Android AudioTrack
- * (native equivalent of Web Audio OscillatorNode + GainNode).
- * Generates a crisp looping harmonic beep/chime in memory with zero external
- * audio files or URLs that can fail or 404.
+ * Plays WakePact's bundled WAV alarm tones (`res/raw/tone_*.wav`) or a user-uploaded
+ * audio file saved inside app storage, with an in-memory PCM AudioTrack fallback so
+ * alarm audio always plays cleanly and stops immediately on dismiss/preview stop.
  */
 class AlarmToneEngine(context: Context) {
 
@@ -38,248 +40,334 @@ class AlarmToneEngine(context: Context) {
         appContext.getSystemService(AudioManager::class.java)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-    private var loopingTrack: AudioTrack? = null
-    private var testToneTrack: AudioTrack? = null
+    private var loopingPlayer: MediaPlayer? = null
+    private var loopingFallbackTrack: AudioTrack? = null
+    private var previewPlayer: MediaPlayer? = null
+    private var previewFallbackTrack: AudioTrack? = null
     private var testToneStopJob: Job? = null
     private var focusRequest: AudioFocusRequest? = null
-    private var unlockedByUser: Boolean = false
+
     private var isLoopPlaying: Boolean = false
+    private var activeToneId: String = AlarmToneCatalog.DEFAULT_TONE_ID
+    private var activeCustomToneUri: String = ""
 
     private val _status = MutableStateFlow(AlarmAudioStatus.LOCKED)
     val status: StateFlow<AlarmAudioStatus> = _status.asStateFlow()
 
-    private val alarmSamples: ShortArray by lazy {
-        synthesizeChimeLoop(sampleRate = SAMPLE_RATE)
+    private val _previewingToneId = MutableStateFlow<String?>(null)
+    val previewingToneId: StateFlow<String?> = _previewingToneId.asStateFlow()
+
+    private val fallbackChimeSamples: ShortArray by lazy {
+        synthesizeFallbackChime(sampleRate = SAMPLE_RATE)
     }
 
-    private val singleChimeSamples: ShortArray by lazy {
-        synthesizeSingleTestChime(sampleRate = SAMPLE_RATE)
-    }
-
-    /**
-     * Call synchronously inside user tap handlers (Test Alarm, Enable Audio, Test Tone)
-     * to acquire audio focus, verify output stream volume, and pre-build the AudioTrack.
-     */
     @Synchronized
     fun unlockAndCheckStatus(): AlarmAudioStatus {
-        unlockedByUser = true
         requestAudioFocus()
-        val computed = when {
-            isLoopPlaying && isAnyOutputAudible() -> AlarmAudioStatus.PLAYING
-            !isAnyOutputAudible() -> AlarmAudioStatus.MUTED
+        val audible = isAnyOutputAudible()
+        _status.value = when {
+            isLoopPlaying && audible -> AlarmAudioStatus.PLAYING
+            !audible -> AlarmAudioStatus.MUTED
             else -> AlarmAudioStatus.LOCKED
-        }
-        if (isLoopPlaying) {
-            _status.value = computed
-        } else if (!isAnyOutputAudible()) {
-            _status.value = AlarmAudioStatus.MUTED
-        } else {
-            _status.value = AlarmAudioStatus.LOCKED
         }
         return _status.value
     }
 
     @Synchronized
-    fun isStreamMuted(): Boolean = !isAnyOutputAudible()
-
-    /**
-     * Called inside user tap handler when the user explicitly taps Enable Audio / Unmute.
-     * Gently lifts a zeroed alarm stream to a clear audible level if permitted by the OS.
-     */
-    @Synchronized
     fun enableAudioFromUserTap(): AlarmAudioStatus {
-        unlockedByUser = true
         runCatching {
             val am = audioManager ?: return@runCatching
             val alarmVol = am.getStreamVolume(AudioManager.STREAM_ALARM)
             val alarmMax = am.getStreamMaxVolume(AudioManager.STREAM_ALARM)
             if (alarmVol == 0 && alarmMax > 0) {
-                val target = (alarmMax * 0.6f).toInt().coerceAtLeast(1)
-                am.setStreamVolume(AudioManager.STREAM_ALARM, target, 0)
+                am.setStreamVolume(
+                    AudioManager.STREAM_ALARM,
+                    (alarmMax * 0.6f).toInt().coerceAtLeast(1),
+                    0,
+                )
             }
             val musicVol = am.getStreamVolume(AudioManager.STREAM_MUSIC)
             val musicMax = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
             if (musicVol == 0 && musicMax > 0 && am.getStreamVolume(AudioManager.STREAM_ALARM) == 0) {
-                val target = (musicMax * 0.6f).toInt().coerceAtLeast(1)
-                am.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
+                am.setStreamVolume(
+                    AudioManager.STREAM_MUSIC,
+                    (musicMax * 0.6f).toInt().coerceAtLeast(1),
+                    0,
+                )
             }
         }
         requestAudioFocus()
         if (isLoopPlaying) {
-            // Restart loop so it picks up the newly unmuted stream immediately
-            startLoopingAlarm()
+            startLoopingAlarm(activeToneId, activeCustomToneUri)
         } else {
-            playTestTone()
+            playTestTone(activeToneId, activeCustomToneUri)
         }
         return _status.value
     }
 
     @Synchronized
-    fun startLoopingAlarm(): AlarmAudioStatus {
-        stopTestTone()
-        stopLoopTrackOnly()
+    fun startLoopingAlarm(
+        toneId: String = AlarmToneCatalog.DEFAULT_TONE_ID,
+        customToneUri: String = "",
+    ): AlarmAudioStatus {
+        stopPreview()
+        stopLoopOnly()
+        activeToneId = toneId
+        activeCustomToneUri = customToneUri
         requestAudioFocus()
 
         val usage = pickOutputUsage()
-        val built = try {
-            createStaticLoopTrack(samples = alarmSamples, usage = usage)
-        } catch (_: Exception) {
-            null
-        }
+        val startedPlayer = tryStartMediaPlayer(
+            toneId = toneId,
+            customToneUri = customToneUri,
+            usage = usage,
+            looping = true,
+        )
 
-        if (built == null) {
-            isLoopPlaying = false
-            _status.value = AlarmAudioStatus.LOCKED
-            return _status.value
-        }
-
-        return try {
-            val frameCount = alarmSamples.size
-            built.setLoopPoints(0, frameCount, -1)
-            built.setVolume(AudioTrack.getMaxVolume())
-            built.play()
-            loopingTrack = built
+        if (startedPlayer != null) {
+            loopingPlayer = startedPlayer
             isLoopPlaying = true
-            _status.value = if (isAnyOutputAudible()) {
-                AlarmAudioStatus.PLAYING
+        } else {
+            val track = tryStartFallbackTrack(usage = usage, looping = true)
+            if (track != null) {
+                loopingFallbackTrack = track
+                isLoopPlaying = true
             } else {
-                AlarmAudioStatus.MUTED
+                isLoopPlaying = false
             }
-            _status.value
-        } catch (_: Exception) {
-            runCatching { built.release() }
-            loopingTrack = null
-            isLoopPlaying = false
-            _status.value = AlarmAudioStatus.LOCKED
-            _status.value
+        }
+
+        _status.value = when {
+            !isLoopPlaying -> AlarmAudioStatus.LOCKED
+            isAnyOutputAudible() -> AlarmAudioStatus.PLAYING
+            else -> AlarmAudioStatus.MUTED
+        }
+        return _status.value
+    }
+
+    /**
+     * Loops a selected alarm tone inside the Alarm Editor so users can compare tones live.
+     */
+    @Synchronized
+    fun previewTone(toneId: String, customToneUri: String = ""): AlarmAudioStatus {
+        stopPreview()
+        requestAudioFocus()
+        val usage = pickOutputUsage()
+        val player = tryStartMediaPlayer(
+            toneId = toneId,
+            customToneUri = customToneUri,
+            usage = usage,
+            looping = true,
+        )
+        if (player != null) {
+            previewPlayer = player
+            _previewingToneId.value = toneId
+            _status.value = if (isAnyOutputAudible()) AlarmAudioStatus.PLAYING else AlarmAudioStatus.MUTED
+        } else {
+            val track = tryStartFallbackTrack(usage = usage, looping = true)
+            if (track != null) {
+                previewFallbackTrack = track
+                _previewingToneId.value = toneId
+                _status.value = if (isAnyOutputAudible()) AlarmAudioStatus.PLAYING else AlarmAudioStatus.MUTED
+            }
+        }
+        return _status.value
+    }
+
+    @Synchronized
+    fun stopPreview() {
+        testToneStopJob?.cancel()
+        testToneStopJob = null
+        val mp = previewPlayer
+        previewPlayer = null
+        if (mp != null) {
+            runCatching { mp.stop() }
+            runCatching { mp.release() }
+        }
+        val track = previewFallbackTrack
+        previewFallbackTrack = null
+        if (track != null) {
+            runCatching { track.pause() }
+            runCatching { track.flush() }
+            runCatching { track.stop() }
+            runCatching { track.release() }
+        }
+        _previewingToneId.value = null
+        if (!isLoopPlaying) {
+            _status.value = if (isAnyOutputAudible()) AlarmAudioStatus.LOCKED else AlarmAudioStatus.MUTED
         }
     }
 
     @Synchronized
-    fun playTestTone(): AlarmAudioStatus {
-        unlockedByUser = true
+    fun playTestTone(
+        toneId: String = activeToneId,
+        customToneUri: String = activeCustomToneUri,
+    ): AlarmAudioStatus {
         requestAudioFocus()
-
-        // If the alarm loop is already actively playing, confirm status and return
         if (isLoopPlaying) {
-            _status.value = if (isAnyOutputAudible()) {
-                AlarmAudioStatus.PLAYING
-            } else {
-                AlarmAudioStatus.MUTED
-            }
+            _status.value = if (isAnyOutputAudible()) AlarmAudioStatus.PLAYING else AlarmAudioStatus.MUTED
             return _status.value
         }
 
-        stopTestTone()
+        stopPreview()
         val usage = pickOutputUsage()
-        val built = try {
-            createStaticLoopTrack(samples = singleChimeSamples, usage = usage)
-        } catch (_: Exception) {
-            null
-        }
-
-        if (built == null) {
-            _status.value = AlarmAudioStatus.LOCKED
-            return _status.value
-        }
-
-        return try {
-            built.setVolume(AudioTrack.getMaxVolume())
-            built.play()
-            testToneTrack = built
-            val audible = isAnyOutputAudible()
-            _status.value = if (audible) AlarmAudioStatus.PLAYING else AlarmAudioStatus.MUTED
+        val player = tryStartMediaPlayer(
+            toneId = toneId,
+            customToneUri = customToneUri,
+            usage = usage,
+            looping = false,
+        )
+        if (player != null) {
+            previewPlayer = player
+            _previewingToneId.value = toneId
+            player.setOnCompletionListener {
+                stopPreview()
+            }
+            _status.value = if (isAnyOutputAudible()) AlarmAudioStatus.PLAYING else AlarmAudioStatus.MUTED
+            // Safety auto-stop if a custom uploaded file is very long
             testToneStopJob = scope.launch {
-                val durationMs = (singleChimeSamples.size * 1000L) / SAMPLE_RATE + 120L
-                delay(durationMs)
-                stopTestTone()
-                if (!isLoopPlaying) {
-                    _status.value = if (isAnyOutputAudible()) {
-                        AlarmAudioStatus.LOCKED
-                    } else {
-                        AlarmAudioStatus.MUTED
-                    }
+                delay(4000L)
+                stopPreview()
+            }
+        } else {
+            val track = tryStartFallbackTrack(usage = usage, looping = false)
+            if (track != null) {
+                previewFallbackTrack = track
+                _previewingToneId.value = toneId
+                _status.value = if (isAnyOutputAudible()) AlarmAudioStatus.PLAYING else AlarmAudioStatus.MUTED
+                testToneStopJob = scope.launch {
+                    val ms = (fallbackChimeSamples.size * 1000L) / SAMPLE_RATE + 100L
+                    delay(ms)
+                    stopPreview()
                 }
             }
-            _status.value
-        } catch (_: Exception) {
-            runCatching { built.release() }
-            testToneTrack = null
-            _status.value = AlarmAudioStatus.LOCKED
-            _status.value
         }
+        return _status.value
     }
 
     @Synchronized
     fun stopAll() {
         isLoopPlaying = false
-        stopLoopTrackOnly()
-        stopTestTone()
+        stopLoopOnly()
+        stopPreview()
         abandonAudioFocus()
-        _status.value = if (isAnyOutputAudible()) {
-            AlarmAudioStatus.LOCKED
-        } else {
-            AlarmAudioStatus.MUTED
+        _status.value = if (isAnyOutputAudible()) AlarmAudioStatus.LOCKED else AlarmAudioStatus.MUTED
+    }
+
+    private fun stopLoopOnly() {
+        val mp = loopingPlayer
+        loopingPlayer = null
+        if (mp != null) {
+            runCatching { mp.stop() }
+            runCatching { mp.release() }
+        }
+        val track = loopingFallbackTrack
+        loopingFallbackTrack = null
+        if (track != null) {
+            runCatching { track.pause() }
+            runCatching { track.flush() }
+            runCatching { track.stop() }
+            runCatching { track.release() }
         }
     }
 
-    private fun stopLoopTrackOnly() {
-        val track = loopingTrack ?: return
-        loopingTrack = null
-        runCatching { track.pause() }
-        runCatching { track.flush() }
-        runCatching { track.stop() }
-        runCatching { track.release() }
+    private fun tryStartMediaPlayer(
+        toneId: String,
+        customToneUri: String,
+        usage: Int,
+        looping: Boolean,
+    ): MediaPlayer? {
+        val audioAttrs = AudioAttributes.Builder()
+            .setUsage(usage)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build()
+
+        // 1. Try custom uploaded audio file if selected and present
+        if (toneId == AlarmToneCatalog.TONE_CUSTOM && customToneUri.isNotBlank()) {
+            val customPlayer = runCatching {
+                val uri = Uri.parse(customToneUri)
+                MediaPlayer().apply {
+                    setAudioAttributes(audioAttrs)
+                    if (customToneUri.startsWith("file://")) {
+                        val path = uri.path
+                        if (path.isNullOrBlank() || !File(path).exists()) {
+                            release()
+                            return@runCatching null
+                        }
+                        setDataSource(path)
+                    } else {
+                        setDataSource(appContext, uri)
+                    }
+                    isLooping = looping
+                    prepare()
+                    start()
+                }
+            }.getOrNull()
+            if (customPlayer != null) return customPlayer
+        }
+
+        // 2. Play bundled res/raw WAV tone
+        val rawResId = AlarmToneCatalog.rawResForTone(toneId)
+        return runCatching {
+            val afd = appContext.resources.openRawResourceFd(rawResId) ?: return@runCatching null
+            val mp = MediaPlayer()
+            try {
+                mp.setAudioAttributes(audioAttrs)
+                mp.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+                mp.isLooping = looping
+                mp.prepare()
+                mp.start()
+                mp
+            } catch (ex: Exception) {
+                runCatching { mp.release() }
+                throw ex
+            } finally {
+                runCatching { afd.close() }
+            }
+        }.getOrNull()
     }
 
-    private fun stopTestTone() {
-        testToneStopJob?.cancel()
-        testToneStopJob = null
-        val track = testToneTrack ?: return
-        testToneTrack = null
-        runCatching { track.pause() }
-        runCatching { track.flush() }
-        runCatching { track.stop() }
-        runCatching { track.release() }
+    private fun tryStartFallbackTrack(usage: Int, looping: Boolean): AudioTrack? {
+        return runCatching {
+            val bufferSizeBytes = fallbackChimeSamples.size * 2
+            val attributes = AudioAttributes.Builder()
+                .setUsage(usage)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+            val format = AudioFormat.Builder()
+                .setSampleRate(SAMPLE_RATE)
+                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                .build()
+            val track = AudioTrack.Builder()
+                .setAudioAttributes(attributes)
+                .setAudioFormat(format)
+                .setBufferSizeInBytes(bufferSizeBytes)
+                .setTransferMode(AudioTrack.MODE_STATIC)
+                .build()
+            track.write(fallbackChimeSamples, 0, fallbackChimeSamples.size)
+            if (looping) {
+                track.setLoopPoints(0, fallbackChimeSamples.size, -1)
+            }
+            track.setVolume(AudioTrack.getMaxVolume())
+            track.play()
+            track
+        }.getOrNull()
     }
 
     private fun pickOutputUsage(): Int {
         val am = audioManager ?: return AudioAttributes.USAGE_ALARM
-        val alarmVol = am.getStreamVolume(AudioManager.STREAM_ALARM)
-        return if (alarmVol > 0) {
+        return if (am.getStreamVolume(AudioManager.STREAM_ALARM) > 0) {
             AudioAttributes.USAGE_ALARM
         } else {
-            // Fall back to media stream if alarm volume is 0 so users still hear alerts
             AudioAttributes.USAGE_MEDIA
         }
     }
 
     private fun isAnyOutputAudible(): Boolean {
         val am = audioManager ?: return true
-        val alarmVol = am.getStreamVolume(AudioManager.STREAM_ALARM)
-        val musicVol = am.getStreamVolume(AudioManager.STREAM_MUSIC)
-        return alarmVol > 0 || musicVol > 0
-    }
-
-    private fun createStaticLoopTrack(samples: ShortArray, usage: Int): AudioTrack {
-        val bufferSizeBytes = samples.size * 2
-        val attributes = AudioAttributes.Builder()
-            .setUsage(usage)
-            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-            .build()
-        val format = AudioFormat.Builder()
-            .setSampleRate(SAMPLE_RATE)
-            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-            .build()
-        val track = AudioTrack.Builder()
-            .setAudioAttributes(attributes)
-            .setAudioFormat(format)
-            .setBufferSizeInBytes(bufferSizeBytes)
-            .setTransferMode(AudioTrack.MODE_STATIC)
-            .build()
-        track.write(samples, 0, samples.size)
-        return track
+        return am.getStreamVolume(AudioManager.STREAM_ALARM) > 0 ||
+            am.getStreamVolume(AudioManager.STREAM_MUSIC) > 0
     }
 
     @Suppress("DEPRECATION")
@@ -321,60 +409,23 @@ class AlarmToneEngine(context: Context) {
         }
     }
 
-    /**
-     * Synthesizes a 1.5s looping three-note wake-up chime (A5 -> D6 -> E6) with a warm
-     * second harmonic and smooth gain envelope so there are zero clicks or harsh edges.
-     */
-    private fun synthesizeChimeLoop(sampleRate: Int): ShortArray {
-        val totalDurationSec = 1.50
-        val totalSamples = (sampleRate * totalDurationSec).toInt()
+    private fun synthesizeFallbackChime(sampleRate: Int): ShortArray {
+        val totalSamples = (sampleRate * 1.5).toInt()
         val out = ShortArray(totalSamples)
-
-        writeTone(out, sampleRate, startSec = 0.00, durationSec = 0.19, freqHz = 880.0, peakGain = 0.85)
-        writeTone(out, sampleRate, startSec = 0.25, durationSec = 0.19, freqHz = 1174.66, peakGain = 0.90)
-        writeTone(out, sampleRate, startSec = 0.50, durationSec = 0.28, freqHz = 1318.51, peakGain = 0.92)
-        return out
-    }
-
-    private fun synthesizeSingleTestChime(sampleRate: Int): ShortArray {
-        val totalDurationSec = 0.72
-        val totalSamples = (sampleRate * totalDurationSec).toInt()
-        val out = ShortArray(totalSamples)
-        writeTone(out, sampleRate, startSec = 0.00, durationSec = 0.20, freqHz = 880.0, peakGain = 0.85)
-        writeTone(out, sampleRate, startSec = 0.24, durationSec = 0.34, freqHz = 1174.66, peakGain = 0.90)
-        return out
-    }
-
-    private fun writeTone(
-        buffer: ShortArray,
-        sampleRate: Int,
-        startSec: Double,
-        durationSec: Double,
-        freqHz: Double,
-        peakGain: Double,
-    ) {
-        val startIndex = (startSec * sampleRate).toInt().coerceAtLeast(0)
-        val count = (durationSec * sampleRate).toInt()
-        val fadeSamples = (0.018 * sampleRate).toInt().coerceAtLeast(1)
-
-        for (i in 0 until count) {
-            val idx = startIndex + i
-            if (idx >= buffer.size) break
-            val t = i.toDouble() / sampleRate.toDouble()
-
-            val attack = if (i < fadeSamples) i.toDouble() / fadeSamples.toDouble() else 1.0
-            val release = if (i > count - fadeSamples) {
-                (count - i).toDouble() / fadeSamples.toDouble()
-            } else 1.0
-            val env = (attack * release).coerceIn(0.0, 1.0)
-
-            val fundamental = sin(2.0 * PI * freqHz * t)
-            val harmonic = sin(2.0 * PI * freqHz * 2.0 * t) * 0.22
-            val mixed = (fundamental + harmonic) * peakGain * env
-            val sample = (mixed * Short.MAX_VALUE * 0.78).toInt()
-                .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
-            buffer[idx] = sample.toShort()
+        listOf(0.0 to 880.0, 0.25 to 1174.66, 0.50 to 1318.51).forEach { (startSec, freqHz) ->
+            val startIndex = (startSec * sampleRate).toInt()
+            val count = (0.20 * sampleRate).toInt()
+            val fade = (0.015 * sampleRate).toInt().coerceAtLeast(1)
+            for (i in 0 until count) {
+                val idx = startIndex + i
+                if (idx >= out.size) break
+                val t = i.toDouble() / sampleRate
+                val env = (minOf(1.0, i.toDouble() / fade) * minOf(1.0, (count - i).toDouble() / fade))
+                val sample = sin(2.0 * PI * freqHz * t) * 0.72 * env * Short.MAX_VALUE
+                out[idx] = sample.toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+            }
         }
+        return out
     }
 
     companion object {

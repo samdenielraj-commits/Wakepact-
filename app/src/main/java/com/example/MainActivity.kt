@@ -24,26 +24,38 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.Alarm
 import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.HourglassEmpty
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.HourglassTop
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PersonAdd
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -54,6 +66,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -66,6 +79,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -73,6 +88,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.alarm.AlarmRingingActivity
 import com.example.alarm.AlarmRingingStateHolder
+import com.example.alarm.TimeToolsController
 import com.example.data.AlarmEntity
 import com.example.data.FriendEntity
 import com.example.ui.WakePactViewModel
@@ -80,10 +96,15 @@ import com.example.ui.screens.ActivityScreen
 import com.example.ui.screens.AlarmEditorSheet
 import com.example.ui.screens.AlarmsScreen
 import com.example.ui.screens.BuddiesScreen
+import com.example.ui.screens.ClockScreen
 import com.example.ui.screens.FriendEditorSheet
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.StopwatchScreen
+import com.example.ui.screens.TimerScreen
+import com.example.ui.theme.LocalSemanticColors
 import com.example.ui.theme.WakePactTheme
 import com.example.util.TimeUtils
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 
 enum class WakePactTab(
@@ -93,41 +114,97 @@ enum class WakePactTab(
     val unselectedIcon: ImageVector,
 ) {
     ALARMS("alarms", "Alarms", Icons.Rounded.Alarm, Icons.Outlined.Alarm),
+    CLOCK("clock", "Clock", Icons.Rounded.Schedule, Icons.Outlined.Schedule),
+    STOPWATCH("stopwatch", "Stopwatch", Icons.Rounded.Timer, Icons.Outlined.Timer),
+    TIMER("timer", "Timer", Icons.Rounded.HourglassTop, Icons.Outlined.HourglassEmpty),
     BUDDIES("buddies", "Buddies", Icons.Rounded.Group, Icons.Outlined.Group),
     ACTIVITY("activity", "Activity", Icons.Rounded.History, Icons.Outlined.History),
-    SETTINGS("settings", "Settings", Icons.Rounded.Settings, Icons.Outlined.Settings),
+    SETTINGS("settings", "Settings", Icons.Rounded.Settings, Icons.Outlined.Settings);
+
+    val isUtilityScreen: Boolean
+        get() = this == ACTIVITY || this == SETTINGS
+
+    companion object {
+        val bottomBarTabs: List<WakePactTab> = listOf(ALARMS, CLOCK, STOPWATCH, TIMER, BUDDIES)
+    }
 }
 
 class MainActivity : ComponentActivity() {
 
     private val viewModel: WakePactViewModel by viewModels()
+    private val requestedTab = MutableStateFlow<WakePactTab?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        consumeTabIntent(intent)
         setContent {
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            val pendingTab by requestedTab.collectAsStateWithLifecycle()
             WakePactTheme(themeMode = uiState.preferences.themeMode) {
-                WakePactRoot(viewModel = viewModel)
+                WakePactRoot(
+                    viewModel = viewModel,
+                    pendingTab = pendingTab,
+                    onPendingTabConsumed = { requestedTab.value = null },
+                )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        consumeTabIntent(intent)
+    }
+
+    private fun consumeTabIntent(intent: Intent?) {
+        if (intent?.getStringExtra(TimeToolsController.EXTRA_OPEN_TAB) == TimeToolsController.TAB_TIMER) {
+            requestedTab.value = WakePactTab.TIMER
+            intent.removeExtra(TimeToolsController.EXTRA_OPEN_TAB)
         }
     }
 }
 
 @Composable
-private fun WakePactRoot(viewModel: WakePactViewModel) {
+private fun WakePactRoot(
+    viewModel: WakePactViewModel,
+    pendingTab: WakePactTab?,
+    onPendingTabConsumed: () -> Unit,
+) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val serverHealth by viewModel.serverHealth.collectAsStateWithLifecycle()
+    val previewingToneId by viewModel.previewingToneId.collectAsStateWithLifecycle()
+    val worldClockZones by viewModel.worldClockZones.collectAsStateWithLifecycle()
+    val stopwatchState by viewModel.stopwatchState.collectAsStateWithLifecycle()
+    val timerState by viewModel.timerState.collectAsStateWithLifecycle()
     val ringingState by AlarmRingingStateHolder.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val snackbarHostState = remember { SnackbarHostState() }
+    val semantic = LocalSemanticColors.current
 
     var currentTab by remember { mutableStateOf(WakePactTab.ALARMS) }
+    var lastPrimaryTab by remember { mutableStateOf(WakePactTab.ALARMS) }
     var showAlarmEditor by remember { mutableStateOf(false) }
     var editingAlarm by remember { mutableStateOf<AlarmEntity?>(null) }
     var showFriendEditor by remember { mutableStateOf(false) }
     var editingFriend by remember { mutableStateOf<FriendEntity?>(null) }
+
+    LaunchedEffect(pendingTab) {
+        if (pendingTab != null) {
+            if (!pendingTab.isUtilityScreen) {
+                lastPrimaryTab = pendingTab
+            }
+            currentTab = pendingTab
+            onPendingTabConsumed()
+        }
+    }
+
+    val navigateTo: (WakePactTab) -> Unit = { tab ->
+        if (!tab.isUtilityScreen) {
+            lastPrimaryTab = tab
+        }
+        currentTab = tab
+    }
 
     val notificationPermLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
@@ -158,9 +235,11 @@ private fun WakePactRoot(viewModel: WakePactViewModel) {
         }
     }
 
-    // Back from secondary tabs returns to Alarms home
+    // Back from utility/secondary tabs returns cleanly
     if (currentTab != WakePactTab.ALARMS) {
-        BackHandler { currentTab = WakePactTab.ALARMS }
+        BackHandler {
+            currentTab = if (currentTab.isUtilityScreen) lastPrimaryTab else WakePactTab.ALARMS
+        }
     }
 
     val requestNotifications: () -> Unit = {
@@ -192,23 +271,59 @@ private fun WakePactRoot(viewModel: WakePactViewModel) {
             containerColor = MaterialTheme.colorScheme.background,
             contentWindowInsets = WindowInsets.safeDrawing,
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+            topBar = {
+                if (!useRail) {
+                    CompactTopUtilityBar(
+                        currentTab = currentTab,
+                        onBack = { currentTab = lastPrimaryTab },
+                        onOpenActivity = { navigateTo(WakePactTab.ACTIVITY) },
+                        onOpenSettings = { navigateTo(WakePactTab.SETTINGS) },
+                    )
+                }
+            },
             bottomBar = {
                 if (!useRail) {
                     NavigationBar(
                         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                     ) {
-                        WakePactTab.entries.forEach { tab ->
+                        WakePactTab.bottomBarTabs.forEach { tab ->
                             val selected = currentTab == tab
+                            val showActiveDot = (tab == WakePactTab.STOPWATCH && stopwatchState.isRunning) ||
+                                (tab == WakePactTab.TIMER && (timerState.isRunning || timerState.isFinishedRinging))
+                            val dotColor = if (tab == WakePactTab.TIMER && timerState.isFinishedRinging) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                semantic.awake
+                            }
+
                             NavigationBarItem(
                                 selected = selected,
-                                onClick = { currentTab = tab },
+                                onClick = { navigateTo(tab) },
                                 icon = {
-                                    Icon(
-                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                        contentDescription = tab.label,
+                                    BadgedBox(
+                                        badge = {
+                                            if (showActiveDot) {
+                                                Badge(
+                                                    containerColor = dotColor,
+                                                    modifier = Modifier.size(8.dp),
+                                                )
+                                            }
+                                        },
+                                    ) {
+                                        Icon(
+                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                            contentDescription = tab.label,
+                                        )
+                                    }
+                                },
+                                label = {
+                                    Text(
+                                        text = tab.label,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 },
-                                label = { Text(tab.label) },
                                 modifier = Modifier.testTag("nav_${tab.route}"),
                             )
                         }
@@ -255,19 +370,42 @@ private fun WakePactRoot(viewModel: WakePactViewModel) {
                             .fillMaxHeight()
                             .windowInsetsPadding(WindowInsets.safeDrawing),
                     ) {
-                        Spacer(modifier = Modifier.padding(top = 12.dp))
+                        Spacer(modifier = Modifier.padding(top = 8.dp))
                         WakePactTab.entries.forEach { tab ->
                             val selected = currentTab == tab
+                            val showActiveDot = (tab == WakePactTab.STOPWATCH && stopwatchState.isRunning) ||
+                                (tab == WakePactTab.TIMER && (timerState.isRunning || timerState.isFinishedRinging))
                             NavigationRailItem(
                                 selected = selected,
-                                onClick = { currentTab = tab },
+                                onClick = { navigateTo(tab) },
                                 icon = {
-                                    Icon(
-                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                        contentDescription = tab.label,
+                                    BadgedBox(
+                                        badge = {
+                                            if (showActiveDot) {
+                                                Badge(
+                                                    containerColor = if (tab == WakePactTab.TIMER && timerState.isFinishedRinging) {
+                                                        MaterialTheme.colorScheme.error
+                                                    } else {
+                                                        semantic.awake
+                                                    },
+                                                    modifier = Modifier.size(8.dp),
+                                                )
+                                            }
+                                        },
+                                    ) {
+                                        Icon(
+                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                            contentDescription = tab.label,
+                                        )
+                                    }
+                                },
+                                label = {
+                                    Text(
+                                        text = tab.label,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 },
-                                label = { Text(tab.label) },
                                 modifier = Modifier.testTag("rail_${tab.route}"),
                             )
                         }
@@ -285,8 +423,11 @@ private fun WakePactRoot(viewModel: WakePactViewModel) {
                             .fillMaxSize()
                             .widthIn(max = 720.dp),
                     ) {
-                        // Active ringing banner if user navigated back to main app
                         val activeRing = ringingState
+                        val showTimerBanner = timerState.isFinishedRinging && currentTab != WakePactTab.TIMER
+                        val hasTopBanner = activeRing != null || showTimerBanner
+
+                        // Active alarm ringing banner if user navigated back to main app
                         if (activeRing != null) {
                             Surface(
                                 shape = RoundedCornerShape(18.dp),
@@ -327,8 +468,54 @@ private fun WakePactRoot(viewModel: WakePactViewModel) {
                             }
                         }
 
+                        // Finished timer banner visible on any other tab
+                        if (showTimerBanner) {
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = MaterialTheme.colorScheme.errorContainer,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(
+                                        start = 16.dp,
+                                        end = 16.dp,
+                                        top = if (activeRing != null) 8.dp else innerPadding.calculateTopPadding() + 8.dp,
+                                    )
+                                    .clickable { navigateTo(WakePactTab.TIMER) },
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.HourglassTop,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onErrorContainer,
+                                    )
+                                    Text(
+                                        text = "Timer finished!",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    TextButton(
+                                        onClick = viewModel::dismissTimerAlert,
+                                        modifier = Modifier.testTag("timer_banner_dismiss_button"),
+                                    ) {
+                                        Text(
+                                            text = "Dismiss",
+                                            color = MaterialTheme.colorScheme.onErrorContainer,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
                         val screenPadding = PaddingValues(
-                            top = if (activeRing != null) 0.dp else innerPadding.calculateTopPadding(),
+                            top = if (hasTopBanner) 0.dp else innerPadding.calculateTopPadding(),
                             bottom = innerPadding.calculateBottomPadding(),
                         )
 
@@ -348,8 +535,42 @@ private fun WakePactRoot(viewModel: WakePactViewModel) {
                                     onDeleteAlarm = viewModel::deleteAlarm,
                                     onStartTestAlarm = triggerTestAlarmWithPrompt,
                                     onCancelTestAlarm = viewModel::cancelTestAlarm,
-                                    onOpenBuddies = { currentTab = WakePactTab.BUDDIES },
-                                    onOpenSettings = { currentTab = WakePactTab.SETTINGS },
+                                    onOpenBuddies = { navigateTo(WakePactTab.BUDDIES) },
+                                    onOpenSettings = { navigateTo(WakePactTab.SETTINGS) },
+                                    contentPadding = screenPadding,
+                                )
+                            }
+                            WakePactTab.CLOCK -> {
+                                ClockScreen(
+                                    worldClockZones = worldClockZones,
+                                    use24HourFormat = uiState.preferences.use24HourFormat,
+                                    onAddZone = viewModel::addWorldClockZone,
+                                    onRemoveZone = viewModel::removeWorldClockZone,
+                                    onResetZones = viewModel::resetWorldClockDefaults,
+                                    contentPadding = screenPadding,
+                                )
+                            }
+                            WakePactTab.STOPWATCH -> {
+                                StopwatchScreen(
+                                    state = stopwatchState,
+                                    onStartOrResume = viewModel::startOrResumeStopwatch,
+                                    onPause = viewModel::pauseStopwatch,
+                                    onLap = viewModel::recordLap,
+                                    onReset = viewModel::resetStopwatch,
+                                    contentPadding = screenPadding,
+                                )
+                            }
+                            WakePactTab.TIMER -> {
+                                TimerScreen(
+                                    state = timerState,
+                                    use24HourFormat = uiState.preferences.use24HourFormat,
+                                    onSelectDuration = viewModel::setTimerDuration,
+                                    onSelectTone = viewModel::setTimerTone,
+                                    onStartOrResume = viewModel::startOrResumeTimer,
+                                    onPause = viewModel::pauseTimer,
+                                    onReset = viewModel::resetTimer,
+                                    onAddOneMinute = viewModel::addOneMinuteToTimer,
+                                    onDismissAlert = viewModel::dismissTimerAlert,
                                     contentPadding = screenPadding,
                                 )
                             }
@@ -367,7 +588,7 @@ private fun WakePactRoot(viewModel: WakePactViewModel) {
                                     onSetPrimary = viewModel::setPrimaryFriend,
                                     onDeleteFriend = viewModel::deleteFriend,
                                     onSendTestSms = viewModel::sendTestSmsToFriend,
-                                    onOpenSettings = { currentTab = WakePactTab.SETTINGS },
+                                    onOpenSettings = { navigateTo(WakePactTab.SETTINGS) },
                                     contentPadding = screenPadding,
                                 )
                             }
@@ -407,8 +628,16 @@ private fun WakePactRoot(viewModel: WakePactViewModel) {
             existingAlarm = editingAlarm,
             friends = uiState.friends,
             preferences = uiState.preferences,
-            onDismiss = { showAlarmEditor = false },
+            previewingToneId = previewingToneId,
+            onPreviewTone = viewModel::previewTone,
+            onStopTonePreview = viewModel::stopTonePreview,
+            onImportCustomTone = viewModel::importCustomTone,
+            onDismiss = {
+                viewModel.stopTonePreview()
+                showAlarmEditor = false
+            },
             onSave = { saved ->
+                viewModel.stopTonePreview()
                 showAlarmEditor = false
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !uiState.readiness.notificationsGranted) {
                     notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -416,6 +645,7 @@ private fun WakePactRoot(viewModel: WakePactViewModel) {
                 viewModel.saveAlarm(saved)
             },
             onQuickAddFriend = {
+                viewModel.stopTonePreview()
                 showAlarmEditor = false
                 editingFriend = null
                 showFriendEditor = true
@@ -432,5 +662,82 @@ private fun WakePactRoot(viewModel: WakePactViewModel) {
                 viewModel.saveFriend(saved)
             },
         )
+    }
+}
+
+@Composable
+private fun CompactTopUtilityBar(
+    currentTab: WakePactTab,
+    onBack: () -> Unit,
+    onOpenActivity: () -> Unit,
+    onOpenSettings: () -> Unit,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.background,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .height(52.dp)
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (currentTab.isUtilityScreen) {
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier.testTag("top_bar_back_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "Back",
+                        tint = MaterialTheme.colorScheme.onBackground,
+                    )
+                }
+            } else {
+                Spacer(modifier = Modifier.size(12.dp))
+            }
+
+            Text(
+                text = if (currentTab == WakePactTab.ALARMS) "SR WakePact" else currentTab.label,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onBackground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+
+            IconButton(
+                onClick = onOpenActivity,
+                modifier = Modifier.testTag("top_nav_activity"),
+            ) {
+                Icon(
+                    imageVector = if (currentTab == WakePactTab.ACTIVITY) Icons.Rounded.History else Icons.Outlined.History,
+                    contentDescription = "Activity log",
+                    tint = if (currentTab == WakePactTab.ACTIVITY) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
+            }
+
+            IconButton(
+                onClick = onOpenSettings,
+                modifier = Modifier.testTag("top_nav_settings"),
+            ) {
+                Icon(
+                    imageVector = if (currentTab == WakePactTab.SETTINGS) Icons.Rounded.Settings else Icons.Outlined.Settings,
+                    contentDescription = "Settings",
+                    tint = if (currentTab == WakePactTab.SETTINGS) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
+            }
+        }
     }
 }

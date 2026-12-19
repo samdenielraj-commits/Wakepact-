@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">WakePact</string>
+    <string name="app_name">SR WakePact</string>
     <string name="notification_channel_alarm_name">Wake-up Alarms</string>
     <string name="notification_channel_alarm_desc">Full-screen ringing alarms with wake-up check countdowns</string>
     <string name="notification_channel_alert_name">Friend Alert Status</string>

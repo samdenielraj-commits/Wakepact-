@@ -121,7 +121,7 @@ fun SettingsScreen(
                     color = MaterialTheme.colorScheme.onBackground,
                 )
                 Text(
-                    text = "Make sure WakePact can wake & alert reliably",
+                    text = "Make sure SR WakePact can wake & alert reliably",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

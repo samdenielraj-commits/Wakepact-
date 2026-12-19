@@ -38,6 +38,9 @@ data class AlarmEntity(
     val friendId: Long? = null,
     val customMessage: String = "",
     val vibrate: Boolean = true,
+    val toneId: String = "chime",
+    val customToneUri: String = "",
+    val customToneName: String = "",
     val createdAt: Long = System.currentTimeMillis(),
 )
 

@@ -63,6 +63,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.alarm.AlarmToneCatalog
 import com.example.data.AlarmEntity
 import com.example.data.FriendEntity
 import com.example.ui.MainUiState
@@ -149,7 +150,7 @@ fun AlarmsScreen(
                 Box(modifier = Modifier.fillMaxSize()) {
                     Image(
                         painter = painterResource(id = R.drawable.img_dawn_hero_1797681783022),
-                        contentDescription = "WakePact dawn sky background",
+                        contentDescription = "SR WakePact dawn sky background",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),
                     )
@@ -179,7 +180,7 @@ fun AlarmsScreen(
                         ) {
                             Column {
                                 Text(
-                                    text = "WAKEPACT",
+                                    text = "SR WAKEPACT",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = Color(0xFFFFB454),
                                 )
@@ -470,7 +471,7 @@ fun AlarmsScreen(
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
-                            text = "Create an alarm and pick a friend. If you don't dismiss it before the grace timer runs out, WakePact alerts them for you.",
+                            text = "Create an alarm and pick a friend. If you don't dismiss it before the grace timer runs out, SR WakePact alerts them for you.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -565,10 +566,13 @@ private fun AlarmCard(
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = contentAlpha),
                     )
+                    val toneTitle = AlarmToneCatalog.resolveOption(alarm.toneId, alarm.customToneName).title
                     Text(
-                        text = "${TimeUtils.formatRepeatDays(alarm.repeatDaysMask)} · ${challengeLabel(alarm.challengeType)}",
+                        text = "${TimeUtils.formatRepeatDays(alarm.repeatDaysMask)} · ${challengeLabel(alarm.challengeType)} · $toneTitle",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = contentAlpha),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
                 Switch(

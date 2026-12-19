@@ -8,7 +8,9 @@ import android.os.Build
 import com.example.alarm.AlarmRingingController
 import com.example.alarm.AlarmScheduler
 import com.example.alarm.FriendAlertDispatcher
+import com.example.alarm.TimeToolsController
 import com.example.data.SettingsPreferences
+import com.example.data.TimeToolsStore
 import com.example.data.WakePactDatabase
 import com.example.data.WakePactRepository
 
@@ -32,6 +34,12 @@ class WakePactApp : Application() {
     lateinit var ringingController: AlarmRingingController
         private set
 
+    lateinit var timeToolsStore: TimeToolsStore
+        private set
+
+    lateinit var timeToolsController: TimeToolsController
+        private set
+
     override fun onCreate() {
         super.onCreate()
         database = WakePactDatabase.getInstance(this)
@@ -44,6 +52,8 @@ class WakePactApp : Application() {
         alarmScheduler = AlarmScheduler(this)
         alertDispatcher = FriendAlertDispatcher(this, repository, settingsPreferences)
         ringingController = AlarmRingingController(this)
+        timeToolsStore = TimeToolsStore(this)
+        timeToolsController = TimeToolsController(this, timeToolsStore)
         createNotificationChannels()
     }
 

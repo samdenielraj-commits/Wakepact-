@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [AlarmEntity::class, FriendEntity::class, AlertLogEntity::class],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 abstract class WakePactDatabase : RoomDatabase() {
@@ -28,6 +28,14 @@ abstract class WakePactDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE alarms ADD COLUMN toneId TEXT NOT NULL DEFAULT 'chime'")
+                db.execSQL("ALTER TABLE alarms ADD COLUMN customToneUri TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE alarms ADD COLUMN customToneName TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         fun getInstance(context: Context): WakePactDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -35,7 +43,7 @@ abstract class WakePactDatabase : RoomDatabase() {
                     WakePactDatabase::class.java,
                     "wakepact.db",
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { instance = it }
             }

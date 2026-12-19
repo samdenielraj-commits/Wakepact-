@@ -38,7 +38,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
+import android.net.Uri
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -50,10 +52,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.alarm.AlarmToneCatalog
 import com.example.data.AlarmEntity
 import com.example.data.AppPreferences
 import com.example.data.ChallengeType
 import com.example.data.FriendEntity
+import com.example.ui.components.AlarmToneSelector
 import com.example.ui.components.BuddyAvatar
 import com.example.ui.components.SmsPreviewBubble
 import com.example.ui.components.challengeLabel
@@ -66,6 +70,10 @@ fun AlarmEditorSheet(
     existingAlarm: AlarmEntity?,
     friends: List<FriendEntity>,
     preferences: AppPreferences,
+    previewingToneId: String?,
+    onPreviewTone: (toneId: String, customUri: String) -> Unit,
+    onStopTonePreview: () -> Unit,
+    onImportCustomTone: (Uri, (fileUri: String, displayName: String) -> Unit) -> Unit,
     onDismiss: () -> Unit,
     onSave: (AlarmEntity) -> Unit,
     onQuickAddFriend: () -> Unit,
@@ -89,7 +97,14 @@ fun AlarmEditorSheet(
         )
     }
     var customMessage by remember { mutableStateOf(existingAlarm?.customMessage.orEmpty()) }
+    var toneId by remember { mutableStateOf(existingAlarm?.toneId ?: AlarmToneCatalog.DEFAULT_TONE_ID) }
+    var customToneUri by remember { mutableStateOf(existingAlarm?.customToneUri.orEmpty()) }
+    var customToneName by remember { mutableStateOf(existingAlarm?.customToneName.orEmpty()) }
     var vibrate by remember { mutableStateOf(existingAlarm?.vibrate ?: true) }
+
+    DisposableEffect(Unit) {
+        onDispose { onStopTonePreview() }
+    }
 
     val selectedFriend = friends.firstOrNull { it.id == selectedFriendId }
         ?: friends.firstOrNull { it.isPrimary }
@@ -103,7 +118,10 @@ fun AlarmEditorSheet(
     )
 
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            onStopTonePreview()
+            onDismiss()
+        },
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
@@ -126,7 +144,10 @@ fun AlarmEditorSheet(
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 TextButton(
-                    onClick = onDismiss,
+                    onClick = {
+                        onStopTonePreview()
+                        onDismiss()
+                    },
                     modifier = Modifier.testTag("cancel_alarm_editor_button"),
                 ) {
                     Text("Cancel")
@@ -457,6 +478,24 @@ fun AlarmEditorSheet(
                 )
             }
 
+            // Alarm Tone Selector with Preview & Custom Upload
+            AlarmToneSelector(
+                selectedToneId = toneId,
+                customToneUri = customToneUri,
+                customToneName = customToneName,
+                previewingToneId = previewingToneId,
+                onSelectTone = { chosenId -> toneId = chosenId },
+                onPreviewTone = onPreviewTone,
+                onStopPreview = onStopTonePreview,
+                onImportCustomTone = { pickedUri ->
+                    onImportCustomTone(pickedUri) { fileUri, displayName ->
+                        customToneUri = fileUri
+                        customToneName = displayName
+                        toneId = AlarmToneCatalog.TONE_CUSTOM
+                    }
+                },
+            )
+
             // Vibrate Row
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -477,6 +516,7 @@ fun AlarmEditorSheet(
             // Save Button
             Button(
                 onClick = {
+                    onStopTonePreview()
                     val saved = AlarmEntity(
                         id = existingAlarm?.id ?: 0L,
                         label = label.trim().ifBlank { "Morning Alarm" },
@@ -491,6 +531,9 @@ fun AlarmEditorSheet(
                         friendId = selectedFriend?.id,
                         customMessage = customMessage.trim(),
                         vibrate = vibrate,
+                        toneId = toneId,
+                        customToneUri = customToneUri,
+                        customToneName = customToneName,
                         createdAt = existingAlarm?.createdAt ?: System.currentTimeMillis(),
                     )
                     onSave(saved)

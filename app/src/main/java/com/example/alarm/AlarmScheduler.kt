@@ -39,6 +39,8 @@ class AlarmScheduler(private val context: Context) {
             snoozeMinutes = alarm.snoozeMinutes,
             maxSnoozes = alarm.maxSnoozes,
             vibrate = alarm.vibrate,
+            toneId = alarm.toneId,
+            customToneUri = alarm.customToneUri,
         )
         return triggerAt
     }
@@ -50,6 +52,8 @@ class AlarmScheduler(private val context: Context) {
         label: String = "Test Wake-Up",
         challengeType: String = ChallengeType.HOLD,
         customMessage: String = "",
+        toneId: String = AlarmToneCatalog.DEFAULT_TONE_ID,
+        customToneUri: String = "",
     ): Long {
         val triggerAt = System.currentTimeMillis() + (delaySeconds * 1000L)
         scheduleTriggerIntent(
@@ -66,6 +70,8 @@ class AlarmScheduler(private val context: Context) {
             snoozeMinutes = 1,
             maxSnoozes = 1,
             vibrate = true,
+            toneId = toneId,
+            customToneUri = customToneUri,
         )
         return triggerAt
     }
@@ -82,6 +88,8 @@ class AlarmScheduler(private val context: Context) {
         challengeType: String,
         customMessage: String,
         vibrate: Boolean,
+        toneId: String = AlarmToneCatalog.DEFAULT_TONE_ID,
+        customToneUri: String = "",
     ) {
         val delayMs = if (isTestAlarm) 10_000L else snoozeMinutes.coerceAtLeast(1) * 60_000L
         val triggerAt = System.currentTimeMillis() + delayMs
@@ -99,6 +107,8 @@ class AlarmScheduler(private val context: Context) {
             snoozeMinutes = snoozeMinutes,
             maxSnoozes = maxSnoozes,
             vibrate = vibrate,
+            toneId = toneId,
+            customToneUri = customToneUri,
         )
     }
 
@@ -152,6 +162,8 @@ class AlarmScheduler(private val context: Context) {
         snoozeMinutes: Int,
         maxSnoozes: Int,
         vibrate: Boolean,
+        toneId: String = AlarmToneCatalog.DEFAULT_TONE_ID,
+        customToneUri: String = "",
     ) {
         val am = alarmManager ?: return
         val triggerIntent = Intent(context, AlarmReceiver::class.java).apply {
@@ -167,6 +179,8 @@ class AlarmScheduler(private val context: Context) {
             putExtra(EXTRA_SNOOZE_MINUTES, snoozeMinutes)
             putExtra(EXTRA_MAX_SNOOZES, maxSnoozes)
             putExtra(EXTRA_VIBRATE, vibrate)
+            putExtra(EXTRA_TONE_ID, toneId)
+            putExtra(EXTRA_CUSTOM_TONE_URI, customToneUri)
         }
         val pendingIntent = PendingIntent.getBroadcast(
             context,
@@ -214,6 +228,8 @@ class AlarmScheduler(private val context: Context) {
         const val EXTRA_SNOOZE_MINUTES = "extra_snooze_minutes"
         const val EXTRA_MAX_SNOOZES = "extra_max_snoozes"
         const val EXTRA_VIBRATE = "extra_vibrate"
+        const val EXTRA_TONE_ID = "extra_tone_id"
+        const val EXTRA_CUSTOM_TONE_URI = "extra_custom_tone_uri"
 
         private fun requestCodeForAlarm(alarmId: Long): Int = (10_000 + (alarmId % 100_000)).toInt()
         private fun requestCodeForSnooze(alarmId: Long): Int = (200_000 + (alarmId % 100_000)).toInt()
