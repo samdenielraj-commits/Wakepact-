@@ -11,7 +11,7 @@ class AlarmReceiver : BroadcastReceiver() {
         when (intent.action) {
             ACTION_ALARM_TRIGGER -> {
                 // Start ringing safely via the app-scoped controller first so audio,
-                // vibration, countdown, and the full-screen notification work even if
+                // vibration, and the full-screen notification work even if
                 // Android denies background startForegroundService().
                 app.ringingController.startRinging(intent.extras)
                 app.ringingController.tryPromoteToForegroundService(context)

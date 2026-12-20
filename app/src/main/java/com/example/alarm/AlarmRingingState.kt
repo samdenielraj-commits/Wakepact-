@@ -1,37 +1,19 @@
 package com.example.alarm
 
 import com.example.data.ChallengeType
-import com.example.data.FriendEntity
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-
-enum class EscalationStage {
-    COUNTDOWN,
-    SENDING,
-    SENT,
-    NEEDS_PERMISSION,
-    NO_TELEPHONY,
-    FAILED,
-    NO_FRIEND,
-}
 
 data class ActiveRingingState(
     val alarmId: Long,
     val alarmLabel: String,
     val alarmTimeText: String,
-    val graceTotalSeconds: Long,
-    val remainingSeconds: Long,
     val snoozeCount: Int,
     val maxSnoozes: Int,
     val snoozeMinutes: Int,
     val isTestAlarm: Boolean,
     val challengeType: String = ChallengeType.HOLD,
-    val friend: FriendEntity? = null,
-    val alertMessage: String = "",
-    val escalationStage: EscalationStage = EscalationStage.COUNTDOWN,
-    val escalationDetail: String = "",
-    val allClearSent: Boolean = false,
     val audioStatus: AlarmAudioStatus = AlarmAudioStatus.LOCKED,
     val toneId: String = AlarmToneCatalog.DEFAULT_TONE_ID,
 )

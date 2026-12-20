@@ -442,7 +442,7 @@ class TimeToolsController(
                 openIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
-            val notification = NotificationCompat.Builder(app, WakePactApp.CHANNEL_ALERT)
+            val notification = NotificationCompat.Builder(app, WakePactApp.CHANNEL_ALARM)
                 .setSmallIcon(R.drawable.ic_launcher_foreground)
                 .setContentTitle("Timer Finished")
                 .setContentText("Tap to stop and dismiss your SR WakePact timer.")

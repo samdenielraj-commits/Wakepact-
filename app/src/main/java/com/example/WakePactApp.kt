@@ -7,15 +7,16 @@ import android.app.NotificationManager
 import android.os.Build
 import com.example.alarm.AlarmRingingController
 import com.example.alarm.AlarmScheduler
-import com.example.alarm.FriendAlertDispatcher
 import com.example.alarm.TimeToolsController
 import com.example.data.CalendarStore
+import com.example.data.MapStore
 import com.example.data.SettingsPreferences
 import com.example.data.TimeToolsStore
 import com.example.data.UtilityToolsStore
 import com.example.data.WakePactDatabase
 import com.example.data.WakePactRepository
 import com.example.tools.ExchangeRateRepository
+import com.example.tools.MapTileCache
 
 class WakePactApp : Application() {
 
@@ -29,9 +30,6 @@ class WakePactApp : Application() {
         private set
 
     lateinit var alarmScheduler: AlarmScheduler
-        private set
-
-    lateinit var alertDispatcher: FriendAlertDispatcher
         private set
 
     lateinit var ringingController: AlarmRingingController
@@ -52,23 +50,29 @@ class WakePactApp : Application() {
     lateinit var calendarStore: CalendarStore
         private set
 
+    lateinit var mapStore: MapStore
+        private set
+
+    lateinit var mapTileCache: MapTileCache
+        private set
+
     override fun onCreate() {
         super.onCreate()
         database = WakePactDatabase.getInstance(this)
         repository = WakePactRepository(
             alarmDao = database.alarmDao(),
-            friendDao = database.friendDao(),
             alertLogDao = database.alertLogDao(),
         )
         settingsPreferences = SettingsPreferences(this)
         alarmScheduler = AlarmScheduler(this)
-        alertDispatcher = FriendAlertDispatcher(this, repository, settingsPreferences)
         ringingController = AlarmRingingController(this)
         timeToolsStore = TimeToolsStore(this)
         timeToolsController = TimeToolsController(this, timeToolsStore)
         utilityToolsStore = UtilityToolsStore(this)
         exchangeRateRepository = ExchangeRateRepository(utilityToolsStore)
         calendarStore = CalendarStore(this)
+        mapStore = MapStore(this)
+        mapTileCache = MapTileCache(this)
         createNotificationChannels()
     }
 
@@ -88,23 +92,11 @@ class WakePactApp : Application() {
                 setBypassDnd(true)
             }
 
-            val alertChannel = NotificationChannel(
-                CHANNEL_ALERT,
-                getString(R.string.notification_channel_alert_name),
-                NotificationManager.IMPORTANCE_HIGH,
-            ).apply {
-                description = getString(R.string.notification_channel_alert_desc)
-                enableVibration(true)
-                lockscreenVisibility = Notification.VISIBILITY_PRIVATE
-            }
-
             manager.createNotificationChannel(alarmChannel)
-            manager.createNotificationChannel(alertChannel)
         }
     }
 
     companion object {
         const val CHANNEL_ALARM = "wakepact_alarms"
-        const val CHANNEL_ALERT = "wakepact_friend_alerts"
     }
 }

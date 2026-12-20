@@ -36,7 +36,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.Alarm
 import androidx.compose.material.icons.outlined.GridView
-import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.HourglassEmpty
 import androidx.compose.material.icons.outlined.Schedule
@@ -45,11 +44,9 @@ import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.GridView
-import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.HourglassTop
 import androidx.compose.material.icons.rounded.NotificationsActive
-import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Timer
@@ -92,14 +89,11 @@ import com.example.alarm.AlarmRingingActivity
 import com.example.alarm.AlarmRingingStateHolder
 import com.example.alarm.TimeToolsController
 import com.example.data.AlarmEntity
-import com.example.data.FriendEntity
 import com.example.ui.WakePactViewModel
 import com.example.ui.screens.ActivityScreen
 import com.example.ui.screens.AlarmEditorSheet
 import com.example.ui.screens.AlarmsScreen
-import com.example.ui.screens.BuddiesScreen
 import com.example.ui.screens.ClockScreen
-import com.example.ui.screens.FriendEditorSheet
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.StopwatchScreen
 import com.example.ui.screens.TimerScreen
@@ -107,7 +101,6 @@ import com.example.ui.screens.tools.ActiveTool
 import com.example.ui.screens.tools.ToolsScreen
 import com.example.ui.theme.LocalSemanticColors
 import com.example.ui.theme.WakePactTheme
-import com.example.util.TimeUtils
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 
@@ -122,12 +115,11 @@ enum class WakePactTab(
     STOPWATCH("stopwatch", "Stopwatch", Icons.Rounded.Timer, Icons.Outlined.Timer),
     TIMER("timer", "Timer", Icons.Rounded.HourglassTop, Icons.Outlined.HourglassEmpty),
     TOOLS("tools", "Tools", Icons.Rounded.GridView, Icons.Outlined.GridView),
-    BUDDIES("buddies", "Buddies", Icons.Rounded.Group, Icons.Outlined.Group),
     ACTIVITY("activity", "Activity", Icons.Rounded.History, Icons.Outlined.History),
     SETTINGS("settings", "Settings", Icons.Rounded.Settings, Icons.Outlined.Settings);
 
     val isUtilityScreen: Boolean
-        get() = this == BUDDIES || this == ACTIVITY || this == SETTINGS
+        get() = this == ACTIVITY || this == SETTINGS
 
     companion object {
         val bottomBarTabs: List<WakePactTab> = listOf(ALARMS, CLOCK, STOPWATCH, TIMER, TOOLS)
@@ -176,13 +168,13 @@ private fun WakePactRoot(
     onPendingTabConsumed: () -> Unit,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val serverHealth by viewModel.serverHealth.collectAsStateWithLifecycle()
     val previewingToneId by viewModel.previewingToneId.collectAsStateWithLifecycle()
     val worldClockZones by viewModel.worldClockZones.collectAsStateWithLifecycle()
     val stopwatchState by viewModel.stopwatchState.collectAsStateWithLifecycle()
     val timerState by viewModel.timerState.collectAsStateWithLifecycle()
     val calcHistory by viewModel.calcHistory.collectAsStateWithLifecycle()
     val calendarData by viewModel.calendarData.collectAsStateWithLifecycle()
+    val mapData by viewModel.mapData.collectAsStateWithLifecycle()
     val exchangeState by viewModel.exchangeState.collectAsStateWithLifecycle()
     val ringingState by AlarmRingingStateHolder.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -195,8 +187,6 @@ private fun WakePactRoot(
     var activeTool by remember { mutableStateOf<ActiveTool?>(null) }
     var showAlarmEditor by remember { mutableStateOf(false) }
     var editingAlarm by remember { mutableStateOf<AlarmEntity?>(null) }
-    var showFriendEditor by remember { mutableStateOf(false) }
-    var editingFriend by remember { mutableStateOf<FriendEntity?>(null) }
 
     LaunchedEffect(pendingTab) {
         if (pendingTab != null) {
@@ -224,13 +214,6 @@ private fun WakePactRoot(
         viewModel.refreshReadiness()
     }
 
-    val smsPermLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission(),
-    ) {
-        viewModel.refreshReadiness()
-    }
-
-    // Refresh live permission checks whenever user returns from Settings
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
@@ -247,7 +230,6 @@ private fun WakePactRoot(
         }
     }
 
-    // Back from utility/secondary tabs returns cleanly
     if (currentTab != WakePactTab.ALARMS) {
         BackHandler {
             currentTab = if (currentTab.isUtilityScreen) lastPrimaryTab else WakePactTab.ALARMS
@@ -260,15 +242,11 @@ private fun WakePactRoot(
         }
     }
 
-    val requestSmsPermission: () -> Unit = {
-        smsPermLauncher.launch(Manifest.permission.SEND_SMS)
-    }
-
     val triggerTestAlarmWithPrompt: (AlarmEntity?) -> Unit = { sourceAlarm ->
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !uiState.readiness.notificationsGranted) {
             notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
-        viewModel.startTestAlarm(delaySeconds = 5L, graceSeconds = 20L, sourceAlarm = sourceAlarm)
+        viewModel.startTestAlarm(delaySeconds = 5L, sourceAlarm = sourceAlarm)
     }
 
     BoxWithConstraints(
@@ -288,7 +266,6 @@ private fun WakePactRoot(
                     currentTab = currentTab,
                     showUtilityIcons = !useRail,
                     onBack = { currentTab = lastPrimaryTab },
-                    onOpenBuddies = { navigateTo(WakePactTab.BUDDIES) },
                     onOpenActivity = { navigateTo(WakePactTab.ACTIVITY) },
                     onOpenSettings = { navigateTo(WakePactTab.SETTINGS) },
                 )
@@ -343,34 +320,18 @@ private fun WakePactRoot(
                 }
             },
             floatingActionButton = {
-                when (currentTab) {
-                    WakePactTab.ALARMS -> {
-                        FloatingActionButton(
-                            onClick = {
-                                editingAlarm = null
-                                showAlarmEditor = true
-                            },
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.testTag("fab_add_alarm"),
-                        ) {
-                            Icon(Icons.Rounded.Add, contentDescription = "New alarm")
-                        }
+                if (currentTab == WakePactTab.ALARMS) {
+                    FloatingActionButton(
+                        onClick = {
+                            editingAlarm = null
+                            showAlarmEditor = true
+                        },
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.testTag("fab_add_alarm"),
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = "New alarm")
                     }
-                    WakePactTab.BUDDIES -> {
-                        FloatingActionButton(
-                            onClick = {
-                                editingFriend = null
-                                showFriendEditor = true
-                            },
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.testTag("fab_add_buddy"),
-                        ) {
-                            Icon(Icons.Rounded.PersonAdd, contentDescription = "Add trusted buddy")
-                        }
-                    }
-                    else -> Unit
                 }
             },
         ) { innerPadding ->
@@ -472,7 +433,7 @@ private fun WakePactRoot(
                                         tint = MaterialTheme.colorScheme.onErrorContainer,
                                     )
                                     Text(
-                                        text = "${activeRing.alarmLabel} ringing · ${TimeUtils.formatSecondsCountdown(activeRing.remainingSeconds)} left — Tap to open",
+                                        text = "${activeRing.alarmLabel} ringing — Tap to open",
                                         style = MaterialTheme.typography.titleSmall,
                                         color = MaterialTheme.colorScheme.onErrorContainer,
                                     )
@@ -547,7 +508,6 @@ private fun WakePactRoot(
                                     onDeleteAlarm = viewModel::deleteAlarm,
                                     onStartTestAlarm = triggerTestAlarmWithPrompt,
                                     onCancelTestAlarm = viewModel::cancelTestAlarm,
-                                    onOpenBuddies = { navigateTo(WakePactTab.BUDDIES) },
                                     onOpenSettings = { navigateTo(WakePactTab.SETTINGS) },
                                     contentPadding = screenPadding,
                                 )
@@ -600,24 +560,11 @@ private fun WakePactRoot(
                                     onClearCalcHistory = viewModel::clearCalcHistory,
                                     exchangeState = exchangeState,
                                     onRefreshExchangeRates = viewModel::refreshExchangeRates,
-                                    contentPadding = screenPadding,
-                                )
-                            }
-                            WakePactTab.BUDDIES -> {
-                                BuddiesScreen(
-                                    uiState = uiState,
-                                    onAddFriend = {
-                                        editingFriend = null
-                                        showFriendEditor = true
-                                    },
-                                    onEditFriend = { friend ->
-                                        editingFriend = friend
-                                        showFriendEditor = true
-                                    },
-                                    onSetPrimary = viewModel::setPrimaryFriend,
-                                    onDeleteFriend = viewModel::deleteFriend,
-                                    onSendTestSms = viewModel::sendTestSmsToFriend,
-                                    onOpenSettings = { navigateTo(WakePactTab.SETTINGS) },
+                                    mapData = mapData,
+                                    mapTileCache = viewModel.mapTileCache,
+                                    onSaveMapViewport = viewModel::saveMapViewport,
+                                    onAddMapBookmark = viewModel::addMapBookmark,
+                                    onDeleteMapBookmark = viewModel::deleteMapBookmark,
                                     contentPadding = screenPadding,
                                 )
                             }
@@ -631,14 +578,7 @@ private fun WakePactRoot(
                             WakePactTab.SETTINGS -> {
                                 SettingsScreen(
                                     uiState = uiState,
-                                    serverHealth = serverHealth,
                                     onRequestNotifications = requestNotifications,
-                                    onRequestSmsPermission = requestSmsPermission,
-                                    onUpdateSmsApiBaseUrl = viewModel::updateSmsApiBaseUrl,
-                                    onCheckServerHealth = viewModel::checkServerHealth,
-                                    onUpdateDefaultMessage = viewModel::updateDefaultMessage,
-                                    onUpdateAllClearMessage = viewModel::updateAllClearMessage,
-                                    onUpdateDefaultGrace = viewModel::updateDefaultGraceMinutes,
                                     onUpdateDefaultChallenge = viewModel::updateDefaultChallenge,
                                     onUpdateUse24Hour = viewModel::updateUse24HourFormat,
                                     onUpdateThemeMode = viewModel::updateThemeMode,
@@ -655,7 +595,6 @@ private fun WakePactRoot(
     if (showAlarmEditor) {
         AlarmEditorSheet(
             existingAlarm = editingAlarm,
-            friends = uiState.friends,
             preferences = uiState.preferences,
             previewingToneId = previewingToneId,
             onPreviewTone = viewModel::previewTone,
@@ -673,23 +612,6 @@ private fun WakePactRoot(
                 }
                 viewModel.saveAlarm(saved)
             },
-            onQuickAddFriend = {
-                viewModel.stopTonePreview()
-                showAlarmEditor = false
-                editingFriend = null
-                showFriendEditor = true
-            },
-        )
-    }
-
-    if (showFriendEditor) {
-        FriendEditorSheet(
-            existingFriend = editingFriend,
-            onDismiss = { showFriendEditor = false },
-            onSave = { saved ->
-                showFriendEditor = false
-                viewModel.saveFriend(saved)
-            },
         )
     }
 }
@@ -699,7 +621,6 @@ private fun CompactTopUtilityBar(
     currentTab: WakePactTab,
     showUtilityIcons: Boolean,
     onBack: () -> Unit,
-    onOpenBuddies: () -> Unit,
     onOpenActivity: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
@@ -758,21 +679,6 @@ private fun CompactTopUtilityBar(
             }
 
             if (showUtilityIcons) {
-                IconButton(
-                    onClick = onOpenBuddies,
-                    modifier = Modifier.testTag("top_nav_buddies"),
-                ) {
-                    Icon(
-                        imageVector = if (currentTab == WakePactTab.BUDDIES) Icons.Rounded.Group else Icons.Outlined.Group,
-                        contentDescription = "Trusted buddies",
-                        tint = if (currentTab == WakePactTab.BUDDIES) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                    )
-                }
-
                 IconButton(
                     onClick = onOpenActivity,
                     modifier = Modifier.testTag("top_nav_activity"),

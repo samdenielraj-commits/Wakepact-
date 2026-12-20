@@ -29,10 +29,8 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.NotificationsActive
-import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Security
-import androidx.compose.material.icons.rounded.Sms
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.Button
@@ -65,9 +63,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.alarm.AlarmToneCatalog
 import com.example.data.AlarmEntity
-import com.example.data.FriendEntity
 import com.example.ui.MainUiState
-import com.example.ui.components.BuddyAvatar
 import com.example.ui.components.StatusPill
 import com.example.ui.components.challengeLabel
 import com.example.ui.theme.LocalSemanticColors
@@ -87,7 +83,6 @@ fun AlarmsScreen(
     onDeleteAlarm: (AlarmEntity) -> Unit,
     onStartTestAlarm: (AlarmEntity?) -> Unit,
     onCancelTestAlarm: () -> Unit,
-    onOpenBuddies: () -> Unit,
     onOpenSettings: () -> Unit,
     contentPadding: PaddingValues = PaddingValues(0.dp),
 ) {
@@ -228,7 +223,7 @@ fun AlarmsScreen(
                             val (nextAlarm, triggerMs) = nextAlarmPair
                             "Next: ${TimeUtils.formatFullTime(nextAlarm.hour, nextAlarm.minute, uiState.preferences.use24HourFormat)} · ${TimeUtils.formatCountdown(triggerMs, nowMillis)}"
                         } else {
-                            "No alarms active — add one to stay protected"
+                            "No alarms active — add one to stay on schedule"
                         }
                         Surface(
                             shape = RoundedCornerShape(50),
@@ -309,7 +304,7 @@ fun AlarmsScreen(
                                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                                 )
                                 Text(
-                                    text = "20s grace countdown before friend alert triggers",
+                                    text = "Rings with full-screen wake-up challenge",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
                                 )
@@ -370,55 +365,6 @@ fun AlarmsScreen(
             }
         }
 
-        // Onboarding Nudge if no friend added yet
-        if (uiState.friends.isEmpty()) {
-            item {
-                Surface(
-                    shape = RoundedCornerShape(22.dp),
-                    color = semantic.warningContainer,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .border(1.dp, semantic.warning.copy(alpha = 0.45f), RoundedCornerShape(22.dp))
-                        .clickable(onClick = onOpenBuddies)
-                        .testTag("add_buddy_nudge_card"),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(42.dp)
-                                .clip(CircleShape)
-                                .background(semantic.warning.copy(alpha = 0.22f)),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.PersonAdd,
-                                contentDescription = null,
-                                tint = semantic.warning,
-                            )
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Add a trusted wake-up buddy",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            Text(
-                                text = "Pick a friend who gets texted if you sleep through an alarm.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
         // Section Header
         item {
             Row(
@@ -471,7 +417,7 @@ fun AlarmsScreen(
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
-                            text = "Create an alarm and pick a friend. If you don't dismiss it before the grace timer runs out, SR WakePact alerts them for you.",
+                            text = "Create an alarm with custom tones, repeat days, snooze controls, and a wake-up challenge.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -493,13 +439,8 @@ fun AlarmsScreen(
             }
         } else {
             items(uiState.alarms, key = { it.id }) { alarm ->
-                val assignedFriend = alarm.friendId?.let { id ->
-                    uiState.friends.firstOrNull { it.id == id }
-                } ?: uiState.friends.firstOrNull { it.isPrimary }
-
                 AlarmCard(
                     alarm = alarm,
-                    friend = assignedFriend,
                     use24Hour = uiState.preferences.use24HourFormat,
                     onToggle = { onToggleAlarm(alarm, it) },
                     onEdit = { onEditAlarm(alarm) },
@@ -514,7 +455,6 @@ fun AlarmsScreen(
 @Composable
 private fun AlarmCard(
     alarm: AlarmEntity,
-    friend: FriendEntity?,
     use24Hour: Boolean,
     onToggle: (Boolean) -> Unit,
     onEdit: () -> Unit,
@@ -580,49 +520,6 @@ private fun AlarmCard(
                     onCheckedChange = onToggle,
                     modifier = Modifier.testTag("alarm_switch_${alarm.id}"),
                 )
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // Friend Escalation Strip
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (alarm.enabled) 1f else 0.6f),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    if (friend != null) {
-                        BuddyAvatar(friend = friend, size = 26.dp)
-                        Text(
-                            text = "Alerts ${friend.name} after ${alarm.graceMinutes}m",
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = contentAlpha),
-                            modifier = Modifier.weight(1f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Rounded.Sms,
-                            contentDescription = null,
-                            tint = semantic.warning,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Text(
-                            text = "No buddy assigned — alerts disabled",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = semantic.warning,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
             }
 
             Spacer(modifier = Modifier.height(6.dp))

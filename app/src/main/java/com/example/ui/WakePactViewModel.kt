@@ -7,21 +7,19 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.WakePactApp
 import com.example.alarm.AlarmToneCatalog
-import com.example.alarm.AlertDispatchResult
 import com.example.alarm.PermissionHelper
 import com.example.alarm.ReadinessStatus
-import com.example.alarm.ServerHealthResult
 import com.example.alarm.StopwatchUiState
 import com.example.alarm.TimerUiState
 import com.example.data.AlarmEntity
-import com.example.data.AlertEventType
 import com.example.data.AlertLogEntity
 import com.example.data.AppPreferences
 import com.example.data.CalcHistoryEntry
 import com.example.data.CalendarUiData
-import com.example.data.FriendEntity
+import com.example.data.MapUiData
 import com.example.tools.CalendarRulesEngine
 import com.example.tools.ExchangeRateState
+import com.example.tools.MapTileCache
 import com.example.ui.theme.ThemeMode
 import com.example.util.TimeUtils
 import kotlinx.coroutines.Dispatchers
@@ -38,19 +36,15 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.util.Calendar
 
 data class MainUiState(
     val alarms: List<AlarmEntity> = emptyList(),
-    val friends: List<FriendEntity> = emptyList(),
     val alertLogs: List<AlertLogEntity> = emptyList(),
     val preferences: AppPreferences = AppPreferences(),
     val readiness: ReadinessStatus = ReadinessStatus(
         notificationsGranted = false,
         exactAlarmAllowed = true,
-        smsGranted = false,
         fullScreenIntentAllowed = true,
-        hasTelephony = true,
     ),
     val testAlarmSecondsLeft: Int? = null,
 )
@@ -61,14 +55,10 @@ class WakePactViewModel(application: Application) : AndroidViewModel(application
     private val repository = app.repository
     private val settingsPrefs = app.settingsPreferences
     private val scheduler = app.alarmScheduler
-    private val dispatcher = app.alertDispatcher
 
     private val _readiness = MutableStateFlow(PermissionHelper.getReadinessStatus(application))
     private val _testAlarmSecondsLeft = MutableStateFlow<Int?>(null)
     private var testCountdownJob: Job? = null
-
-    private val _serverHealth = MutableStateFlow<ServerHealthResult?>(null)
-    val serverHealth: StateFlow<ServerHealthResult?> = _serverHealth
 
     val previewingToneId: StateFlow<String?> = app.ringingController.toneEngine.previewingToneId
 
@@ -90,6 +80,16 @@ class WakePactViewModel(application: Application) : AndroidViewModel(application
             initialValue = CalendarUiData(),
         )
 
+    val mapTileCache: MapTileCache
+        get() = app.mapTileCache
+
+    val mapData: StateFlow<MapUiData> = app.mapStore.mapDataFlow
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = MapUiData(),
+        )
+
     private val _exchangeState = MutableStateFlow(ExchangeRateState())
     val exchangeState: StateFlow<ExchangeRateState> = _exchangeState
 
@@ -104,20 +104,17 @@ class WakePactViewModel(application: Application) : AndroidViewModel(application
 
     val uiState: StateFlow<MainUiState> = combine(
         repository.alarms,
-        repository.friends,
         repository.alertLogs,
         settingsPrefs.preferencesFlow,
         _readiness,
         _testAlarmSecondsLeft,
-    ) { values ->
-        @Suppress("UNCHECKED_CAST")
+    ) { alarms, alertLogs, preferences, readiness, testSeconds ->
         MainUiState(
-            alarms = values[0] as List<AlarmEntity>,
-            friends = values[1] as List<FriendEntity>,
-            alertLogs = values[2] as List<AlertLogEntity>,
-            preferences = values[3] as AppPreferences,
-            readiness = values[4] as ReadinessStatus,
-            testAlarmSecondsLeft = values[5] as Int?,
+            alarms = alarms,
+            alertLogs = alertLogs,
+            preferences = preferences,
+            readiness = readiness,
+            testAlarmSecondsLeft = testSeconds,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -169,19 +166,14 @@ class WakePactViewModel(application: Application) : AndroidViewModel(application
 
     fun startTestAlarm(
         delaySeconds: Long = 5L,
-        graceSeconds: Long = 20L,
         sourceAlarm: AlarmEntity? = null,
     ) {
-        // Unlock audio focus synchronously inside the user tap gesture
         app.ringingController.unlockAudio()
         testCountdownJob?.cancel()
         scheduler.scheduleTestAlarm(
             delaySeconds = delaySeconds,
-            graceSeconds = graceSeconds,
-            friendId = sourceAlarm?.friendId,
             label = sourceAlarm?.label?.let { "Test: $it" } ?: "Test Wake-Up Alarm",
             challengeType = sourceAlarm?.challengeType ?: uiState.value.preferences.defaultChallengeType,
-            customMessage = sourceAlarm?.customMessage.orEmpty(),
             toneId = sourceAlarm?.toneId ?: AlarmToneCatalog.DEFAULT_TONE_ID,
             customToneUri = sourceAlarm?.customToneUri.orEmpty(),
         )
@@ -299,78 +291,10 @@ class WakePactViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch { _messages.emit("Test alarm canceled") }
     }
 
-    fun saveFriend(friend: FriendEntity) {
-        viewModelScope.launch(Dispatchers.IO) {
-            repository.saveFriend(friend)
-            _messages.emit(
-                if (friend.id == 0L) "Added ${friend.name} to Buddies" else "Updated ${friend.name}"
-            )
-        }
-    }
-
-    fun setPrimaryFriend(friend: FriendEntity) {
-        viewModelScope.launch(Dispatchers.IO) {
-            repository.setPrimaryFriend(friend.id)
-            _messages.emit("${friend.name} is now your primary wake-up buddy")
-        }
-    }
-
-    fun deleteFriend(friend: FriendEntity) {
-        viewModelScope.launch(Dispatchers.IO) {
-            repository.deleteFriend(friend.id)
-            _messages.emit("Removed ${friend.name}")
-        }
-    }
-
-    fun sendTestSmsToFriend(friend: FriendEntity) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val cal = Calendar.getInstance()
-            val timeStr = TimeUtils.formatFullTime(
-                cal.get(Calendar.HOUR_OF_DAY),
-                cal.get(Calendar.MINUTE),
-                uiState.value.preferences.use24HourFormat,
-            )
-            val text = "Hey ${friend.name}! This is a quick test from SR WakePact to verify you can receive my missed-alarm alerts ($timeStr)."
-            val result = dispatcher.sendAlertMessage(
-                alarmId = null,
-                alarmLabel = "Test Ping",
-                alarmTime = timeStr,
-                friend = friend,
-                message = text,
-                eventTypeOnSuccess = AlertEventType.TEST_SMS_SENT,
-            )
-            val feedback = when (result) {
-                is AlertDispatchResult.Sent -> result.detail
-                is AlertDispatchResult.Failed -> result.detail
-            }
-            _messages.emit(feedback)
-        }
-    }
-
     fun clearLogs() {
         viewModelScope.launch(Dispatchers.IO) {
             repository.clearLogs()
             _messages.emit("Activity log cleared")
-        }
-    }
-
-    fun updateDefaultMessage(template: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            settingsPrefs.updateDefaultMessage(template)
-            _messages.emit("Default alert message saved")
-        }
-    }
-
-    fun updateAllClearMessage(template: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            settingsPrefs.updateAllClearMessage(template)
-            _messages.emit("All-clear message saved")
-        }
-    }
-
-    fun updateDefaultGraceMinutes(minutes: Int) {
-        viewModelScope.launch(Dispatchers.IO) {
-            settingsPrefs.updateDefaultGraceMinutes(minutes)
         }
     }
 
@@ -389,30 +313,6 @@ class WakePactViewModel(application: Application) : AndroidViewModel(application
     fun updateThemeMode(mode: ThemeMode) {
         viewModelScope.launch(Dispatchers.IO) {
             settingsPrefs.updateThemeMode(mode)
-        }
-    }
-
-    fun updateSendAllClearOffer(enabled: Boolean) {
-        viewModelScope.launch(Dispatchers.IO) {
-            settingsPrefs.updateSendAllClearOffer(enabled)
-        }
-    }
-
-    fun updateSmsApiBaseUrl(url: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            settingsPrefs.updateSmsApiBaseUrl(url)
-            _serverHealth.value = null
-            _messages.emit(
-                if (url.isBlank()) "SMS backend URL cleared" else "SMS backend URL saved"
-            )
-        }
-    }
-
-    fun checkServerHealth(url: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val result = dispatcher.checkServerHealth(url)
-            _serverHealth.value = result
-            _messages.emit(result.message)
         }
     }
 
@@ -509,6 +409,27 @@ class WakePactViewModel(application: Application) : AndroidViewModel(application
             }
             result.onSuccess { _messages.emit("Exported specialDaysRules.json") }
                 .onFailure { err -> _messages.emit(err.message ?: "Export failed") }
+        }
+    }
+
+    // ---- Maps Tool ----
+    fun saveMapViewport(lat: Double, lng: Double, zoom: Int) {
+        viewModelScope.launch(Dispatchers.IO) {
+            app.mapStore.saveLastViewport(lat, lng, zoom)
+        }
+    }
+
+    fun addMapBookmark(name: String, lat: Double, lng: Double) {
+        viewModelScope.launch(Dispatchers.IO) {
+            app.mapStore.addBookmark(name, lat, lng)
+            _messages.emit("Saved \"$name\" to bookmarks")
+        }
+    }
+
+    fun deleteMapBookmark(id: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            app.mapStore.deleteBookmark(id)
+            _messages.emit("Bookmark removed")
         }
     }
 }

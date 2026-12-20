@@ -18,23 +18,16 @@ import com.example.WakePactApp
 import com.example.data.AlertEventType
 import com.example.data.AlertLogEntity
 import com.example.data.ChallengeType
-import com.example.data.FriendEntity
 import com.example.util.TimeUtils
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Calendar
 
 /**
  * Single source of truth for an active ringing alarm session (audio, vibration,
- * grace countdown, friend SMS escalation, snooze, and dismiss).
- *
- * Keeping this in Application scope allows alarms to ring, count down, and
- * notify the user's friend even on Android 12+/14+/15+ devices that deny
- * background `startForegroundService()` calls with ForegroundServiceStartNotAllowedException.
+ * snooze, and dismiss).
  */
 class AlarmRingingController(
     private val app: WakePactApp,
@@ -44,7 +37,6 @@ class AlarmRingingController(
     val toneEngine = AlarmToneEngine(app)
     private var vibrator: Vibrator? = null
     private var wakeLock: PowerManager.WakeLock? = null
-    private var countdownJob: Job? = null
 
     init {
         scope.launch {
@@ -58,38 +50,28 @@ class AlarmRingingController(
     private var currentAlarmId: Long = -1L
     private var currentLabel: String = "Alarm"
     private var currentTimeText: String = ""
-    private var currentGraceSeconds: Long = 180L
     private var currentSnoozeCount: Int = 0
     private var currentMaxSnoozes: Int = 1
     private var currentSnoozeMinutes: Int = 5
     private var currentIsTestAlarm: Boolean = false
-    private var currentFriendId: Long = -1L
     private var currentChallengeType: String = ChallengeType.HOLD
-    private var currentCustomMessage: String = ""
     private var currentVibrate: Boolean = true
     private var currentToneId: String = AlarmToneCatalog.DEFAULT_TONE_ID
     private var currentCustomToneUri: String = ""
-    private var resolvedFriend: FriendEntity? = null
-    private var resolvedMessage: String = ""
-    private var escalationAlreadyFired: Boolean = false
 
     @Synchronized
     fun startRinging(extras: Bundle?) {
         currentAlarmId = extras?.getLong(AlarmScheduler.EXTRA_ALARM_ID, -1L) ?: -1L
         currentLabel = extras?.getString(AlarmScheduler.EXTRA_ALARM_LABEL).orEmpty().ifBlank { "Alarm" }
-        currentGraceSeconds = (extras?.getLong(AlarmScheduler.EXTRA_GRACE_SECONDS, 180L) ?: 180L).coerceAtLeast(10L)
         currentSnoozeCount = extras?.getInt(AlarmScheduler.EXTRA_SNOOZE_COUNT, 0) ?: 0
         currentMaxSnoozes = extras?.getInt(AlarmScheduler.EXTRA_MAX_SNOOZES, 1) ?: 1
         currentSnoozeMinutes = extras?.getInt(AlarmScheduler.EXTRA_SNOOZE_MINUTES, 5) ?: 5
         currentIsTestAlarm = extras?.getBoolean(AlarmScheduler.EXTRA_IS_TEST_ALARM, false) ?: false
-        currentFriendId = extras?.getLong(AlarmScheduler.EXTRA_FRIEND_ID, -1L) ?: -1L
         currentChallengeType = extras?.getString(AlarmScheduler.EXTRA_CHALLENGE_TYPE) ?: ChallengeType.HOLD
-        currentCustomMessage = extras?.getString(AlarmScheduler.EXTRA_CUSTOM_MESSAGE).orEmpty()
         currentVibrate = extras?.getBoolean(AlarmScheduler.EXTRA_VIBRATE, true) ?: true
         currentToneId = extras?.getString(AlarmScheduler.EXTRA_TONE_ID)
             ?.takeIf { it.isNotBlank() } ?: AlarmToneCatalog.DEFAULT_TONE_ID
         currentCustomToneUri = extras?.getString(AlarmScheduler.EXTRA_CUSTOM_TONE_URI).orEmpty()
-        escalationAlreadyFired = false
         isActive = true
 
         val cal = Calendar.getInstance()
@@ -105,26 +87,18 @@ class AlarmRingingController(
                 alarmId = currentAlarmId,
                 alarmLabel = currentLabel,
                 alarmTimeText = currentTimeText,
-                graceTotalSeconds = currentGraceSeconds,
-                remainingSeconds = currentGraceSeconds,
                 snoozeCount = currentSnoozeCount,
                 maxSnoozes = currentMaxSnoozes,
                 snoozeMinutes = currentSnoozeMinutes,
                 isTestAlarm = currentIsTestAlarm,
                 challengeType = currentChallengeType,
-                escalationStage = EscalationStage.COUNTDOWN,
                 audioStatus = audioStatus,
                 toneId = currentToneId,
             )
         )
 
-        postOrUpdateNotification(
-            remainingSeconds = currentGraceSeconds,
-            friendName = null,
-            escalated = false,
-        )
+        postNotification()
 
-        // Launch full-screen ringing UI immediately when allowed
         runCatching {
             val activityIntent = Intent(app, AlarmRingingActivity::class.java).apply {
                 addFlags(
@@ -136,24 +110,9 @@ class AlarmRingingController(
             app.startActivity(activityIntent)
         }
 
-        // Resolve assigned friend, interpolate SMS text, and update alarm persistence
+        // Disable one-time alarms or reschedule repeating alarms cleanly
         scope.launch(Dispatchers.IO) {
-            val prefs = app.settingsPreferences.getSnapshot()
             val dbAlarm = if (currentAlarmId > 0L) app.repository.getAlarmById(currentAlarmId) else null
-            val friend = when {
-                currentFriendId > 0L -> app.repository.getFriendById(currentFriendId)
-                else -> app.repository.resolveFriendForAlarm(dbAlarm)
-            }
-            resolvedFriend = friend
-
-            val template = currentCustomMessage.ifBlank { prefs.defaultMessageTemplate }
-            resolvedMessage = TimeUtils.formatMessageTemplate(
-                template = template,
-                friendName = friend?.name.orEmpty(),
-                alarmLabel = currentLabel,
-                alarmTime = currentTimeText,
-            )
-
             if (!currentIsTestAlarm && dbAlarm != null) {
                 if (dbAlarm.repeatDaysMask == 0) {
                     app.repository.setAlarmEnabled(dbAlarm.id, false)
@@ -161,16 +120,7 @@ class AlarmRingingController(
                     app.alarmScheduler.scheduleAlarm(dbAlarm)
                 }
             }
-
-            AlarmRingingStateHolder.mutate { current ->
-                current.copy(
-                    friend = friend,
-                    alertMessage = resolvedMessage,
-                )
-            }
         }
-
-        startGraceCountdown()
     }
 
     fun isRinging(): Boolean = isActive
@@ -199,16 +149,11 @@ class AlarmRingingController(
             ContextCompat.startForegroundService(context, serviceIntent)
         } catch (_: Exception) {
             // Android 12+/14+/15+ may disallow background FGS start.
-            // AlarmRingingController continues audio, vibration, countdown, and
-            // friend SMS escalation with the posted full-screen alarm notification.
+            // AlarmRingingController continues audio and vibration with the posted notification.
         }
     }
 
-    fun buildNotification(
-        remainingSeconds: Long = AlarmRingingStateHolder.state.value?.remainingSeconds ?: currentGraceSeconds,
-        friendName: String? = resolvedFriend?.name,
-        escalated: Boolean = escalationAlreadyFired,
-    ): Notification {
+    fun buildNotification(): Notification {
         val fullScreenIntent = Intent(app, AlarmRingingActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         }
@@ -228,123 +173,24 @@ class AlarmRingingController(
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-        val title = if (escalated) {
-            "Missed: $currentLabel"
-        } else {
-            "Wake up! $currentLabel"
-        }
-        val subtitle = when {
-            escalated && friendName != null -> "Friend alert triggered for $friendName"
-            escalated -> "Grace period ended"
-            friendName != null -> "Alerting $friendName in ${TimeUtils.formatSecondsCountdown(remainingSeconds)}"
-            else -> "Countdown: ${TimeUtils.formatSecondsCountdown(remainingSeconds)}"
-        }
-
         return NotificationCompat.Builder(app, WakePactApp.CHANNEL_ALARM)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setContentTitle(title)
-            .setContentText(subtitle)
+            .setContentTitle("Wake up! $currentLabel")
+            .setContentText("Tap to dismiss or snooze")
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setOngoing(!escalated)
+            .setOngoing(true)
             .setFullScreenIntent(fullScreenPi, true)
             .setContentIntent(fullScreenPi)
-            .addAction(0, if (escalated) "Close" else "I'm Awake", dismissPi)
+            .addAction(0, "I'm Awake", dismissPi)
             .build()
     }
 
-    private fun postOrUpdateNotification(
-        remainingSeconds: Long,
-        friendName: String?,
-        escalated: Boolean,
-    ) {
+    private fun postNotification() {
         runCatching {
             val nm = app.getSystemService(NotificationManager::class.java)
-            nm?.notify(
-                AlarmRingingService.NOTIFICATION_ID,
-                buildNotification(remainingSeconds, friendName, escalated),
-            )
-        }
-    }
-
-    private fun startGraceCountdown() {
-        countdownJob?.cancel()
-        countdownJob = scope.launch {
-            var remaining = currentGraceSeconds
-            while (remaining > 0L && isActive) {
-                delay(1000L)
-                remaining -= 1L
-                AlarmRingingStateHolder.mutate { it.copy(remainingSeconds = remaining) }
-                if (remaining % 5L == 0L || remaining <= 10L) {
-                    postOrUpdateNotification(
-                        remainingSeconds = remaining,
-                        friendName = resolvedFriend?.name,
-                        escalated = false,
-                    )
-                }
-            }
-            if (isActive) {
-                triggerFriendEscalation()
-            }
-        }
-    }
-
-    private fun triggerFriendEscalation() {
-        if (escalationAlreadyFired) return
-        escalationAlreadyFired = true
-        stopAudioAndVibration()
-
-        val friend = resolvedFriend
-        if (friend == null) {
-            AlarmRingingStateHolder.mutate {
-                it.copy(
-                    remainingSeconds = 0L,
-                    escalationStage = EscalationStage.NO_FRIEND,
-                    escalationDetail = "No trusted friend is assigned. Add one in the Buddies tab.",
-                )
-            }
-            scope.launch(Dispatchers.IO) {
-                app.repository.logEvent(
-                    AlertLogEntity(
-                        alarmId = currentAlarmId.takeIf { it > 0 },
-                        alarmLabel = currentLabel,
-                        eventType = AlertEventType.ALERT_FAILED,
-                        detail = "Alarm was missed, but no trusted friend was configured.",
-                    )
-                )
-            }
-            postOrUpdateNotification(0L, null, true)
-            return
-        }
-
-        AlarmRingingStateHolder.mutate {
-            it.copy(
-                remainingSeconds = 0L,
-                escalationStage = EscalationStage.SENDING,
-                escalationDetail = "Alerting ${friend.name}...",
-            )
-        }
-
-        scope.launch(Dispatchers.IO) {
-            val result = app.alertDispatcher.sendAlertMessage(
-                alarmId = currentAlarmId.takeIf { it > 0 },
-                alarmLabel = currentLabel,
-                alarmTime = currentTimeText,
-                friend = friend,
-                message = resolvedMessage,
-            )
-            val (stage, detail) = when (result) {
-                is AlertDispatchResult.Sent -> EscalationStage.SENT to result.detail
-                is AlertDispatchResult.Failed -> EscalationStage.FAILED to result.detail
-            }
-            AlarmRingingStateHolder.mutate {
-                it.copy(
-                    escalationStage = stage,
-                    escalationDetail = detail,
-                )
-            }
-            postOrUpdateNotification(0L, friend.name, true)
+            nm?.notify(AlarmRingingService.NOTIFICATION_ID, buildNotification())
         }
     }
 
@@ -353,88 +199,57 @@ class AlarmRingingController(
             stopAndCleanUp()
             return
         }
-        countdownJob?.cancel()
-        if (!escalationAlreadyFired) {
-            scope.launch(Dispatchers.IO) {
-                app.repository.logEvent(
-                    AlertLogEntity(
-                        alarmId = currentAlarmId.takeIf { it > 0 },
-                        alarmLabel = currentLabel,
-                        friendName = resolvedFriend?.name,
-                        friendPhone = resolvedFriend?.phone,
-                        eventType = AlertEventType.WOKE_UP,
-                        detail = if (currentSnoozeCount > 0) {
-                            "Dismissed after $currentSnoozeCount snooze(s). Friend was not alerted."
-                        } else {
-                            "Woke up on time. Friend was not alerted."
-                        },
-                    )
+        val alarmId = currentAlarmId
+        val label = currentLabel
+        val snoozes = currentSnoozeCount
+        scope.launch(Dispatchers.IO) {
+            app.repository.logEvent(
+                AlertLogEntity(
+                    alarmId = alarmId.takeIf { it > 0 },
+                    alarmLabel = label,
+                    eventType = AlertEventType.WOKE_UP,
+                    detail = if (snoozes > 0) {
+                        "Dismissed after $snoozes snooze(s)."
+                    } else {
+                        "Alarm dismissed."
+                    },
                 )
-            }
+            )
         }
         stopAndCleanUp()
     }
 
     fun snooze() {
-        if (!isActive || escalationAlreadyFired || currentSnoozeCount >= currentMaxSnoozes) return
-        countdownJob?.cancel()
+        if (!isActive || currentSnoozeCount >= currentMaxSnoozes) return
         val nextCount = currentSnoozeCount + 1
         app.alarmScheduler.scheduleSnooze(
             alarmId = currentAlarmId,
             alarmLabel = currentLabel,
-            graceSeconds = currentGraceSeconds,
             snoozeMinutes = currentSnoozeMinutes,
             maxSnoozes = currentMaxSnoozes,
             nextSnoozeCount = nextCount,
             isTestAlarm = currentIsTestAlarm,
-            friendId = currentFriendId,
             challengeType = currentChallengeType,
-            customMessage = currentCustomMessage,
             vibrate = currentVibrate,
             toneId = currentToneId,
             customToneUri = currentCustomToneUri,
         )
+        val alarmId = currentAlarmId
+        val label = currentLabel
+        val maxSnoozes = currentMaxSnoozes
+        val isTest = currentIsTestAlarm
+        val snoozeMins = currentSnoozeMinutes
         scope.launch(Dispatchers.IO) {
-            val remainingText = if (currentIsTestAlarm) "10 sec (test)" else "$currentSnoozeMinutes min"
+            val remainingText = if (isTest) "10 sec (test)" else "$snoozeMins min"
             app.repository.logEvent(
                 AlertLogEntity(
-                    alarmId = currentAlarmId.takeIf { it > 0 },
-                    alarmLabel = currentLabel,
-                    friendName = resolvedFriend?.name,
+                    alarmId = alarmId.takeIf { it > 0 },
+                    alarmLabel = label,
                     eventType = AlertEventType.SNOOZED,
-                    detail = "Snoozed $nextCount/$currentMaxSnoozes — ringing again in $remainingText.",
+                    detail = "Snoozed $nextCount/$maxSnoozes — ringing again in $remainingText.",
                 )
             )
         }
-        stopAndCleanUp()
-    }
-
-    fun sendAllClear() {
-        val friend = resolvedFriend ?: run {
-            stopAndCleanUp()
-            return
-        }
-        scope.launch(Dispatchers.IO) {
-            val prefs = app.settingsPreferences.getSnapshot()
-            val text = TimeUtils.formatMessageTemplate(
-                template = prefs.allClearTemplate,
-                friendName = friend.name,
-                alarmLabel = currentLabel,
-                alarmTime = currentTimeText,
-            )
-            app.alertDispatcher.sendAlertMessage(
-                alarmId = currentAlarmId.takeIf { it > 0 },
-                alarmLabel = currentLabel,
-                alarmTime = currentTimeText,
-                friend = friend,
-                message = text,
-                eventTypeOnSuccess = AlertEventType.ALL_CLEAR_SENT,
-            )
-            AlarmRingingStateHolder.mutate { it.copy(allClearSent = true) }
-        }
-    }
-
-    fun closeAfterAlert() {
         stopAndCleanUp()
     }
 
@@ -485,8 +300,6 @@ class AlarmRingingController(
 
     private fun stopAndCleanUp() {
         isActive = false
-        countdownJob?.cancel()
-        countdownJob = null
         stopAudioAndVibration()
         releaseWakeLock()
         AlarmRingingStateHolder.update(null)

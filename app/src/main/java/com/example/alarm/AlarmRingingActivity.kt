@@ -7,7 +7,6 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -34,21 +33,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AlarmOff
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.MarkChatRead
-import androidx.compose.material.icons.rounded.Message
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Snooze
 import androidx.compose.material.icons.rounded.VolumeOff
 import androidx.compose.material.icons.rounded.VolumeUp
-import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -66,17 +59,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.WakePactApp
@@ -84,7 +74,6 @@ import com.example.data.ChallengeType
 import com.example.ui.theme.LocalSemanticColors
 import com.example.ui.theme.ThemeMode
 import com.example.ui.theme.WakePactTheme
-import com.example.util.TimeUtils
 import kotlinx.coroutines.delay
 import kotlin.random.Random
 
@@ -96,7 +85,6 @@ class AlarmRingingActivity : ComponentActivity() {
         configureLockScreenDisplay()
 
         val app = application as WakePactApp
-        // Now that the Activity is foregrounded, promote the keep-alive service safely.
         app.ringingController.tryPromoteToForegroundService(this)
 
         setContent {
@@ -115,8 +103,6 @@ class AlarmRingingActivity : ComponentActivity() {
                         state = state,
                         onDismiss = { app.ringingController.dismiss() },
                         onSnooze = { app.ringingController.snooze() },
-                        onSendAllClear = { app.ringingController.sendAllClear() },
-                        onCloseAfterAlert = { app.ringingController.closeAfterAlert() },
                         onTestTone = { app.ringingController.playTestTone() },
                         onEnableAudio = { app.ringingController.enableAudioFromUserTap() },
                     )
@@ -148,29 +134,13 @@ private fun AlarmRingingScreen(
     state: ActiveRingingState,
     onDismiss: () -> Unit,
     onSnooze: () -> Unit,
-    onSendAllClear: () -> Unit,
-    onCloseAfterAlert: () -> Unit,
     onTestTone: () -> Unit,
     onEnableAudio: () -> Unit,
 ) {
-    val context = LocalContext.current
-    val semantic = LocalSemanticColors.current
-    val isEscalated = state.escalationStage != EscalationStage.COUNTDOWN
-    val urgentProgress = if (state.graceTotalSeconds > 0) {
-        1f - (state.remainingSeconds.toFloat() / state.graceTotalSeconds.toFloat())
-    } else 1f
-    val isUrgent = !isEscalated && state.remainingSeconds <= 15L
-
-    val accentColor by animateColorAsState(
-        targetValue = when {
-            isEscalated && state.escalationStage == EscalationStage.SENT -> semantic.warning
-            isEscalated -> semantic.alert
-            isUrgent -> semantic.alert
-            else -> MaterialTheme.colorScheme.primary
-        },
-        animationSpec = tween(400),
-        label = "ring_accent",
-    )
+    val accentColor = MaterialTheme.colorScheme.primary
+    val toneTitle = remember(state.toneId) {
+        AlarmToneCatalog.resolveOption(state.toneId, "").title
+    }
 
     val pulseTransition = rememberInfiniteTransition(label = "radar")
     val pulse by pulseTransition.animateFloat(
@@ -189,7 +159,7 @@ private fun AlarmRingingScreen(
             .background(
                 Brush.verticalGradient(
                     colors = listOf(
-                        accentColor.copy(alpha = if (isEscalated) 0.28f else 0.22f),
+                        accentColor.copy(alpha = 0.22f),
                         MaterialTheme.colorScheme.background,
                         MaterialTheme.colorScheme.background,
                     )
@@ -203,7 +173,7 @@ private fun AlarmRingingScreen(
                 .fillMaxSize()
                 .widthIn(max = 520.dp)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp, vertical = 20.dp),
+                .padding(horizontal = 24.dp, vertical = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
@@ -219,17 +189,13 @@ private fun AlarmRingingScreen(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Icon(
-                            imageVector = if (isEscalated) Icons.Rounded.WarningAmber else Icons.Rounded.NotificationsActive,
+                            imageVector = Icons.Rounded.NotificationsActive,
                             contentDescription = null,
                             tint = accentColor,
                             modifier = Modifier.size(16.dp),
                         )
                         Text(
-                            text = when {
-                                isEscalated -> "FRIEND ALERT TRIGGERED"
-                                state.isTestAlarm -> "TEST ALARM RINGING"
-                                else -> "WAKE UP CHECK"
-                            },
+                            text = if (state.isTestAlarm) "TEST ALARM RINGING" else "ALARM RINGING",
                             style = MaterialTheme.typography.labelSmall,
                             color = accentColor,
                         )
@@ -242,35 +208,27 @@ private fun AlarmRingingScreen(
                     color = MaterialTheme.colorScheme.onBackground,
                     textAlign = TextAlign.Center,
                 )
-                Text(
-                    text = state.alarmTimeText,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
                 Spacer(modifier = Modifier.height(12.dp))
                 AudioStatusBar(
                     status = state.audioStatus,
-                    isEscalated = isEscalated,
                     onTestTone = onTestTone,
                     onEnableAudio = onEnableAudio,
                 )
             }
 
-            Spacer(modifier = Modifier.height(20.dp))
+            Spacer(modifier = Modifier.height(24.dp))
 
-            // Central Countdown Ring
+            // Central Pulsing Alarm Ring
             Box(
-                modifier = Modifier.size(230.dp),
+                modifier = Modifier.size(240.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val strokeWidth = 10.dp.toPx()
-                    if (!isEscalated) {
-                        drawCircle(
-                            color = accentColor.copy(alpha = 0.10f),
-                            radius = (size.minDimension / 2f) * pulse,
-                        )
-                    }
+                    drawCircle(
+                        color = accentColor.copy(alpha = 0.11f),
+                        radius = (size.minDimension / 2f) * pulse,
+                    )
                     drawCircle(
                         color = accentColor.copy(alpha = 0.18f),
                         radius = size.minDimension / 2f - strokeWidth,
@@ -279,232 +237,87 @@ private fun AlarmRingingScreen(
                     drawArc(
                         color = accentColor,
                         startAngle = -90f,
-                        sweepAngle = (if (isEscalated) 360f else (1f - urgentProgress) * 360f),
+                        sweepAngle = 360f,
                         useCenter = false,
                         style = Stroke(width = strokeWidth, cap = StrokeCap.Round),
                     )
                 }
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    if (isEscalated) {
-                        Icon(
-                            imageVector = if (state.allClearSent) Icons.Rounded.CheckCircle else Icons.Rounded.MarkChatRead,
-                            contentDescription = "Alert triggered",
-                            tint = if (state.allClearSent) semantic.awake else accentColor,
-                            modifier = Modifier.size(56.dp),
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = if (state.allClearSent) "All-Clear Sent" else "Timer Expired",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onBackground,
-                        )
-                    } else {
-                        Text(
-                            text = TimeUtils.formatSecondsCountdown(state.remainingSeconds),
-                            style = MaterialTheme.typography.displayLarge,
-                            color = MaterialTheme.colorScheme.onBackground,
-                        )
-                        Text(
-                            text = if (state.friend != null) "until ${state.friend.name} is alerted" else "grace remaining",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(horizontal = 24.dp),
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(20.dp))
-
-            // Friend Preview Card
-            Surface(
-                shape = RoundedCornerShape(22.dp),
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .border(
-                        width = 1.dp,
-                        color = if (isEscalated) accentColor.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outline,
-                        shape = RoundedCornerShape(22.dp),
-                    ),
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(accentColor.copy(alpha = 0.18f)),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Message,
-                                contentDescription = null,
-                                tint = accentColor,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = when {
-                                    state.friend == null -> "No trusted friend selected"
-                                    isEscalated -> "Alert status for ${state.friend.name}"
-                                    else -> "Queued message to ${state.friend.name}"
-                                },
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            Text(
-                                text = when {
-                                    isEscalated -> state.escalationDetail
-                                    state.friend != null -> state.friend.phone
-                                    else -> "Assign a friend in Buddies for auto-alerts."
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (isEscalated && state.escalationStage != EscalationStage.SENT) {
-                                    semantic.warning
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                            )
-                        }
-                    }
-                    if (state.alertMessage.isNotBlank()) {
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text(
-                                text = "\"${state.alertMessage}\"",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 3,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(12.dp),
-                            )
-                        }
-                    }
+                    Icon(
+                        imageVector = Icons.Rounded.NotificationsActive,
+                        contentDescription = null,
+                        tint = accentColor,
+                        modifier = Modifier.size(44.dp),
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = state.alarmTimeText,
+                        style = MaterialTheme.typography.headlineLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onBackground,
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = toneTitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
 
             Spacer(modifier = Modifier.height(24.dp))
 
             // Controls Area
-            if (isEscalated) {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    if (state.friend != null && !state.allClearSent) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                when (state.challengeType) {
+                    ChallengeType.MATH -> MathDismissChallenge(onSolved = onDismiss)
+                    ChallengeType.SIMPLE -> {
                         Button(
-                            onClick = onSendAllClear,
+                            onClick = onDismiss,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(56.dp)
-                                .testTag("send_all_clear_button"),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = semantic.awake,
-                                contentColor = Color(0xFF002116),
-                            ),
-                            shape = RoundedCornerShape(18.dp),
+                                .height(58.dp)
+                                .testTag("simple_dismiss_button"),
+                            shape = RoundedCornerShape(20.dp),
                         ) {
-                            Icon(Icons.Rounded.CheckCircle, contentDescription = null)
+                            Icon(Icons.Rounded.AlarmOff, contentDescription = null)
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "I'm Awake — Send All-Clear",
-                                style = MaterialTheme.typography.labelLarge,
-                            )
+                            Text("I'm Awake — Dismiss", style = MaterialTheme.typography.titleMedium)
                         }
                     }
-                    if (state.friend != null && state.escalationStage == EscalationStage.FAILED) {
-                        FilledTonalButton(
-                            onClick = {
-                                FriendAlertDispatcher.openSmsComposer(
-                                    context,
-                                    state.friend.phone,
-                                    state.alertMessage,
-                                )
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(52.dp)
-                                .testTag("open_sms_fallback_button"),
-                            shape = RoundedCornerShape(18.dp),
-                        ) {
-                            Icon(Icons.Rounded.Message, contentDescription = null)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Retry Manually via Messages (sms:)")
-                        }
-                    }
-                    OutlinedButton(
-                        onClick = onCloseAfterAlert,
+                    else -> HoldToDismissButton(onCompleted = onDismiss)
+                }
+
+                val snoozesLeft = (state.maxSnoozes - state.snoozeCount).coerceAtLeast(0)
+                if (snoozesLeft > 0) {
+                    FilledTonalButton(
+                        onClick = onSnooze,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(52.dp)
-                            .testTag("close_alert_screen_button"),
+                            .testTag("snooze_alarm_button"),
                         shape = RoundedCornerShape(18.dp),
                     ) {
-                        Text("Close Alarm Screen")
-                    }
-                }
-            } else {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    when (state.challengeType) {
-                        ChallengeType.MATH -> MathDismissChallenge(onSolved = onDismiss)
-                        ChallengeType.SIMPLE -> {
-                            Button(
-                                onClick = onDismiss,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(58.dp)
-                                    .testTag("simple_dismiss_button"),
-                                shape = RoundedCornerShape(20.dp),
-                            ) {
-                                Icon(Icons.Rounded.AlarmOff, contentDescription = null)
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("I'm Awake — Dismiss", style = MaterialTheme.typography.titleMedium)
-                            }
+                        Icon(Icons.Rounded.Snooze, contentDescription = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        val label = if (state.isTestAlarm) {
+                            "Snooze 10s ($snoozesLeft left)"
+                        } else {
+                            "Snooze ${state.snoozeMinutes}m ($snoozesLeft left)"
                         }
-                        else -> HoldToDismissButton(onCompleted = onDismiss)
+                        Text(label)
                     }
-
-                    val snoozesLeft = (state.maxSnoozes - state.snoozeCount).coerceAtLeast(0)
-                    if (snoozesLeft > 0) {
-                        FilledTonalButton(
-                            onClick = onSnooze,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(52.dp)
-                                .testTag("snooze_alarm_button"),
-                            shape = RoundedCornerShape(18.dp),
-                        ) {
-                            Icon(Icons.Rounded.Snooze, contentDescription = null)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            val label = if (state.isTestAlarm) {
-                                "Snooze 10s ($snoozesLeft left)"
-                            } else {
-                                "Snooze ${state.snoozeMinutes}m ($snoozesLeft left)"
-                            }
-                            Text(label)
-                        }
-                    } else {
-                        Text(
-                            text = "No snoozes left — dismissing stops the friend alert.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center,
-                        )
-                    }
+                } else {
+                    Text(
+                        text = "No snoozes remaining for this alarm.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
                 }
             }
         }
@@ -646,7 +459,6 @@ private fun MathDismissChallenge(onSolved: () -> Unit) {
 @Composable
 private fun AudioStatusBar(
     status: AlarmAudioStatus,
-    isEscalated: Boolean,
     onTestTone: () -> Unit,
     onEnableAudio: () -> Unit,
 ) {
@@ -703,7 +515,7 @@ private fun AudioStatusBar(
                 Spacer(modifier = Modifier.width(6.dp))
                 Text("Test Tone", style = MaterialTheme.typography.labelMedium)
             }
-            if (!isEscalated && status != AlarmAudioStatus.PLAYING) {
+            if (status != AlarmAudioStatus.PLAYING) {
                 OutlinedButton(
                     onClick = onEnableAudio,
                     shape = RoundedCornerShape(50),
@@ -717,4 +529,3 @@ private fun AudioStatusBar(
 }
 
 private data class Quadruple<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
-

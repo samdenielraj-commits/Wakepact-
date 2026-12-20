@@ -13,23 +13,16 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AlarmOn
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteSweep
-import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.MarkChatRead
-import androidx.compose.material.icons.rounded.Message
 import androidx.compose.material.icons.rounded.Snooze
-import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -46,11 +39,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.example.alarm.FriendAlertDispatcher
 import com.example.data.AlertEventType
 import com.example.data.AlertLogEntity
 import com.example.ui.MainUiState
@@ -65,21 +56,18 @@ fun ActivityScreen(
     contentPadding: PaddingValues = PaddingValues(0.dp),
 ) {
     val semantic = LocalSemanticColors.current
-    val context = LocalContext.current
     var showClearDialog by remember { mutableStateOf(false) }
 
-    val wokeUpCount = remember(uiState.alertLogs) {
-        uiState.alertLogs.count { it.eventType == AlertEventType.WOKE_UP }
-    }
-    val alertsSentCount = remember(uiState.alertLogs) {
-        uiState.alertLogs.count {
-            it.eventType == AlertEventType.ALERT_SENT ||
-                it.eventType == AlertEventType.ALERT_DELIVERED ||
-                it.eventType == AlertEventType.TEST_SMS_SENT
+    val alarmLogs = remember(uiState.alertLogs) {
+        uiState.alertLogs.filter {
+            it.eventType == AlertEventType.WOKE_UP || it.eventType == AlertEventType.SNOOZED
         }
     }
-    val snoozedCount = remember(uiState.alertLogs) {
-        uiState.alertLogs.count { it.eventType == AlertEventType.SNOOZED }
+    val wokeUpCount = remember(alarmLogs) {
+        alarmLogs.count { it.eventType == AlertEventType.WOKE_UP }
+    }
+    val snoozedCount = remember(alarmLogs) {
+        alarmLogs.count { it.eventType == AlertEventType.SNOOZED }
     }
 
     LazyColumn(
@@ -102,12 +90,12 @@ fun ActivityScreen(
             ) {
                 Column {
                     Text(
-                        text = "Alert History",
+                        text = "Alarm History",
                         style = MaterialTheme.typography.headlineLarge,
                         color = MaterialTheme.colorScheme.onBackground,
                     )
                     Text(
-                        text = "Every wake-up check & SMS dispatch",
+                        text = "Every wake-up dismissal and snooze",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -119,7 +107,7 @@ fun ActivityScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.DeleteSweep,
-                            contentDescription = "Clear alert history",
+                            contentDescription = "Clear alarm history",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -140,12 +128,6 @@ fun ActivityScreen(
                     modifier = Modifier.weight(1f),
                 )
                 StatTile(
-                    label = "ALERTS",
-                    value = alertsSentCount.toString(),
-                    accent = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.weight(1f),
-                )
-                StatTile(
                     label = "SNOOZED",
                     value = snoozedCount.toString(),
                     accent = semantic.warning,
@@ -154,7 +136,7 @@ fun ActivityScreen(
             }
         }
 
-        if (uiState.alertLogs.isEmpty()) {
+        if (alarmLogs.isEmpty()) {
             item {
                 Surface(
                     shape = RoundedCornerShape(24.dp),
@@ -190,7 +172,7 @@ fun ActivityScreen(
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
-                            text = "Try \"Test Alarm (5s)\" on the Alarms tab to watch a real wake-up countdown and SMS dispatch log right here.",
+                            text = "Try \"Test Alarm (5s)\" on the Alarms tab to log a wake-up dismissal or snooze right here.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -198,18 +180,8 @@ fun ActivityScreen(
                 }
             }
         } else {
-            items(uiState.alertLogs, key = { it.id }) { log ->
-                AlertLogCard(
-                    log = log,
-                    onResendViaMessages = {
-                        val phone = log.friendPhone.orEmpty()
-                        if (phone.isNotBlank()) {
-                            FriendAlertDispatcher.openSmsComposer(context, phone, log.messageText)
-                        } else {
-                            FriendAlertDispatcher.shareMessage(context, log.messageText)
-                        }
-                    },
-                )
+            items(alarmLogs, key = { it.id }) { log ->
+                AlarmLogCard(log = log)
             }
         }
     }
@@ -217,8 +189,8 @@ fun ActivityScreen(
     if (showClearDialog) {
         AlertDialog(
             onDismissRequest = { showClearDialog = false },
-            title = { Text("Clear alert history?") },
-            text = { Text("All recorded wake-ups and SMS logs will be removed from this device.") },
+            title = { Text("Clear alarm history?") },
+            text = { Text("All recorded wake-ups and snoozes will be removed from this device.") },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -270,14 +242,9 @@ private fun StatTile(
 }
 
 @Composable
-private fun AlertLogCard(
-    log: AlertLogEntity,
-    onResendViaMessages: () -> Unit,
-) {
+private fun AlarmLogCard(log: AlertLogEntity) {
     val semantic = LocalSemanticColors.current
     val meta = logEventVisuals(log.eventType)
-    val showFallbackButton = log.messageText.isNotBlank() &&
-        log.eventType == AlertEventType.ALERT_FAILED
 
     Surface(
         shape = RoundedCornerShape(22.dp),
@@ -287,104 +254,56 @@ private fun AlertLogCard(
             .border(1.dp, semantic.cardBorder, RoundedCornerShape(22.dp))
             .testTag("log_card_${log.id}"),
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.Top,
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(meta.containerColor),
+                contentAlignment = Alignment.Center,
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(meta.containerColor),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = meta.icon,
-                        contentDescription = null,
-                        tint = meta.color,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = log.alarmLabel,
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        StatusPill(
-                            text = meta.badge,
-                            color = meta.color,
-                            containerColor = meta.containerColor,
-                        )
-                    }
-                    Text(
-                        text = buildString {
-                            append(TimeUtils.formatLogTimestamp(log.timestamp))
-                            if (!log.friendName.isNullOrBlank()) append(" · ${log.friendName}")
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    if (log.detail.isNotBlank()) {
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = log.detail,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
-                    if (log.provider.isNotBlank() || log.messageId.isNotBlank()) {
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = buildString {
-                                if (log.provider.isNotBlank()) append("Provider: ${log.provider.uppercase()}")
-                                if (log.messageId.isNotBlank()) {
-                                    if (isNotEmpty()) append(" · ")
-                                    append("ID: ${log.messageId}")
-                                }
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
+                Icon(
+                    imageVector = meta.icon,
+                    contentDescription = null,
+                    tint = meta.color,
+                    modifier = Modifier.size(20.dp),
+                )
             }
-
-            if (log.messageText.isNotBlank()) {
-                Spacer(modifier = Modifier.height(10.dp))
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
                     modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "\"${log.messageText}\"",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(10.dp),
+                        text = log.alarmLabel,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    StatusPill(
+                        text = meta.badge,
+                        color = meta.color,
+                        containerColor = meta.containerColor,
                     )
                 }
-            }
-
-            if (showFallbackButton) {
-                Spacer(modifier = Modifier.height(10.dp))
-                FilledTonalButton(
-                    onClick = onResendViaMessages,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("retry_sms_button_${log.id}"),
-                ) {
-                    Icon(Icons.Rounded.Message, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Retry Manually via Messages (sms:)")
+                Text(
+                    text = TimeUtils.formatLogTimestamp(log.timestamp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (log.detail.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = log.detail,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
                 }
             }
         }
@@ -402,17 +321,7 @@ private data class EventVisuals(
 private fun logEventVisuals(eventType: String): EventVisuals {
     val semantic = LocalSemanticColors.current
     return when (eventType) {
-        AlertEventType.WOKE_UP -> EventVisuals("WOKE UP", Icons.Rounded.AlarmOn, semantic.awake, semantic.awakeContainer)
         AlertEventType.SNOOZED -> EventVisuals("SNOOZED", Icons.Rounded.Snooze, semantic.warning, semantic.warningContainer)
-        AlertEventType.ALERT_DELIVERED, AlertEventType.ALERT_SENT, AlertEventType.TEST_SMS_SENT -> EventVisuals(
-            "SENT",
-            Icons.Rounded.MarkChatRead,
-            semantic.awake,
-            semantic.awakeContainer,
-        )
-        AlertEventType.ALL_CLEAR_SENT -> EventVisuals("ALL-CLEAR", Icons.Rounded.CheckCircle, semantic.awake, semantic.awakeContainer)
-        AlertEventType.ALERT_NEEDS_PERMISSION -> EventVisuals("NEEDS SMS", Icons.Rounded.WarningAmber, semantic.warning, semantic.warningContainer)
-        AlertEventType.ALERT_NO_TELEPHONY -> EventVisuals("NO RADIO", Icons.Rounded.WarningAmber, semantic.warning, semantic.warningContainer)
-        else -> EventVisuals("FAILED", Icons.Rounded.ErrorOutline, semantic.alert, semantic.alertContainer)
+        else -> EventVisuals("WOKE UP", Icons.Rounded.AlarmOn, semantic.awake, semantic.awakeContainer)
     }
 }

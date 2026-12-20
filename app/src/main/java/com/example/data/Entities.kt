@@ -19,6 +19,7 @@ object AlertEventType {
     const val ALERT_NO_TELEPHONY = "ALERT_NO_TELEPHONY"
     const val ALL_CLEAR_SENT = "ALL_CLEAR_SENT"
     const val TEST_SMS_SENT = "TEST_SMS_SENT"
+    const val AUTO_SMS_DISABLED = "AUTO_SMS_DISABLED"
 }
 
 @Entity(tableName = "alarms")

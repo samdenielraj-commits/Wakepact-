@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -19,10 +20,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
-import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -38,7 +37,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
-import android.net.Uri
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -56,10 +54,7 @@ import com.example.alarm.AlarmToneCatalog
 import com.example.data.AlarmEntity
 import com.example.data.AppPreferences
 import com.example.data.ChallengeType
-import com.example.data.FriendEntity
 import com.example.ui.components.AlarmToneSelector
-import com.example.ui.components.BuddyAvatar
-import com.example.ui.components.SmsPreviewBubble
 import com.example.ui.components.challengeLabel
 import com.example.util.TimeUtils
 import java.util.Locale
@@ -68,7 +63,6 @@ import java.util.Locale
 @Composable
 fun AlarmEditorSheet(
     existingAlarm: AlarmEntity?,
-    friends: List<FriendEntity>,
     preferences: AppPreferences,
     previewingToneId: String?,
     onPreviewTone: (toneId: String, customUri: String) -> Unit,
@@ -76,7 +70,6 @@ fun AlarmEditorSheet(
     onImportCustomTone: (Uri, (fileUri: String, displayName: String) -> Unit) -> Unit,
     onDismiss: () -> Unit,
     onSave: (AlarmEntity) -> Unit,
-    onQuickAddFriend: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val isEditing = existingAlarm != null
@@ -85,18 +78,9 @@ fun AlarmEditorSheet(
     var minute by remember { mutableIntStateOf(existingAlarm?.minute ?: 0) }
     var label by remember { mutableStateOf(existingAlarm?.label ?: "Morning Alarm") }
     var repeatMask by remember { mutableIntStateOf(existingAlarm?.repeatDaysMask ?: TimeUtils.WEEKDAYS_MASK) }
-    var graceMinutes by remember { mutableIntStateOf(existingAlarm?.graceMinutes ?: preferences.defaultGraceMinutes) }
     var snoozeMinutes by remember { mutableIntStateOf(existingAlarm?.snoozeMinutes ?: 5) }
     var maxSnoozes by remember { mutableIntStateOf(existingAlarm?.maxSnoozes ?: 1) }
     var challengeType by remember { mutableStateOf(existingAlarm?.challengeType ?: preferences.defaultChallengeType) }
-    var selectedFriendId by remember {
-        mutableStateOf(
-            existingAlarm?.friendId
-                ?: friends.firstOrNull { it.isPrimary }?.id
-                ?: friends.firstOrNull()?.id
-        )
-    }
-    var customMessage by remember { mutableStateOf(existingAlarm?.customMessage.orEmpty()) }
     var toneId by remember { mutableStateOf(existingAlarm?.toneId ?: AlarmToneCatalog.DEFAULT_TONE_ID) }
     var customToneUri by remember { mutableStateOf(existingAlarm?.customToneUri.orEmpty()) }
     var customToneName by remember { mutableStateOf(existingAlarm?.customToneName.orEmpty()) }
@@ -105,17 +89,6 @@ fun AlarmEditorSheet(
     DisposableEffect(Unit) {
         onDispose { onStopTonePreview() }
     }
-
-    val selectedFriend = friends.firstOrNull { it.id == selectedFriendId }
-        ?: friends.firstOrNull { it.isPrimary }
-    val previewTime = TimeUtils.formatFullTime(hour, minute, preferences.use24HourFormat)
-    val previewTemplate = customMessage.ifBlank { preferences.defaultMessageTemplate }
-    val previewText = TimeUtils.formatMessageTemplate(
-        template = previewTemplate,
-        friendName = selectedFriend?.name.orEmpty().ifBlank { "Maya" },
-        alarmLabel = label.ifBlank { "Morning Alarm" },
-        alarmTime = previewTime,
-    )
 
     ModalBottomSheet(
         onDismissRequest = {
@@ -310,119 +283,6 @@ fun AlarmEditorSheet(
                 }
             }
 
-            // Trusted Friend Selector
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Friend to message if missed", style = MaterialTheme.typography.titleSmall)
-                if (friends.isEmpty()) {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable(onClick = onQuickAddFriend),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.PersonAdd,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                            )
-                            Text(
-                                text = "Add your first buddy in the Buddies tab",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                } else {
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        friends.forEach { friend ->
-                            val isSelected = selectedFriend?.id == friend.id
-                            Surface(
-                                shape = RoundedCornerShape(18.dp),
-                                color = if (isSelected) MaterialTheme.colorScheme.primaryContainer
-                                else MaterialTheme.colorScheme.surfaceContainer,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(18.dp))
-                                    .border(
-                                        width = if (isSelected) 1.5.dp else 1.dp,
-                                        color = if (isSelected) MaterialTheme.colorScheme.primary
-                                        else MaterialTheme.colorScheme.outline,
-                                        shape = RoundedCornerShape(18.dp),
-                                    )
-                                    .clickable { selectedFriendId = friend.id }
-                                    .testTag("pick_friend_${friend.id}"),
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    BuddyAvatar(friend = friend, size = 32.dp)
-                                    Column {
-                                        Text(
-                                            text = friend.name,
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                        )
-                                        Text(
-                                            text = friend.relationship,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(18.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainer,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(18.dp))
-                                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
-                                .clickable(onClick = onQuickAddFriend),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Text("Add", style = MaterialTheme.typography.labelLarge)
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Grace Period Before Alerting Friend
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = "Alert friend if not awake within",
-                    style = MaterialTheme.typography.titleSmall,
-                )
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    listOf(1, 2, 3, 5, 10, 15).forEach { min ->
-                        FilterChip(
-                            selected = graceMinutes == min,
-                            onClick = { graceMinutes = min },
-                            label = { Text("$min min") },
-                            modifier = Modifier.testTag("grace_chip_$min"),
-                        )
-                    }
-                }
-            }
-
             // Wake-Up Challenge & Snooze
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Wake-up challenge", style = MaterialTheme.typography.titleSmall)
@@ -436,7 +296,7 @@ fun AlarmEditorSheet(
                     }
                 }
                 Spacer(modifier = Modifier.height(4.dp))
-                Text("Max snoozes before alert", style = MaterialTheme.typography.titleSmall)
+                Text("Max snoozes", style = MaterialTheme.typography.titleSmall)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(0, 1, 2, 3).forEach { count ->
                         FilterChip(
@@ -457,25 +317,6 @@ fun AlarmEditorSheet(
                         }
                     }
                 }
-            }
-
-            // Custom Alert Message + Live SMS Preview
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = customMessage,
-                    onValueChange = { customMessage = it.take(240) },
-                    label = { Text("Custom SMS message (optional)") },
-                    placeholder = { Text("Uses your default message if left blank") },
-                    supportingText = { Text("Supports {name}, {time}, {label}") },
-                    minLines = 2,
-                    maxLines = 3,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                SmsPreviewBubble(
-                    recipientName = selectedFriend?.name.orEmpty(),
-                    messageText = previewText,
-                )
             }
 
             // Alarm Tone Selector with Preview & Custom Upload
@@ -524,12 +365,12 @@ fun AlarmEditorSheet(
                         minute = minute,
                         repeatDaysMask = repeatMask,
                         enabled = true,
-                        graceMinutes = graceMinutes,
+                        graceMinutes = existingAlarm?.graceMinutes ?: 3,
                         snoozeMinutes = snoozeMinutes,
                         maxSnoozes = maxSnoozes,
                         challengeType = challengeType,
-                        friendId = selectedFriend?.id,
-                        customMessage = customMessage.trim(),
+                        friendId = null,
+                        customMessage = "",
                         vibrate = vibrate,
                         toneId = toneId,
                         customToneUri = customToneUri,

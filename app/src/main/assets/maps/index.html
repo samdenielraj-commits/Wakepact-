@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>SR WakePact Maps</title>
+  <link rel="stylesheet" href="https://wakepact.local/leaflet.css" />
+  <style>
+    html, body, #map {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: #0e131b;
+      font-family: system-ui, -apple-system, sans-serif;
+      overflow: hidden;
+    }
+    .leaflet-container {
+      background:
+        linear-gradient(rgba(148, 163, 184, 0.08) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(148, 163, 184, 0.08) 1px, transparent 1px),
+        #0e131b;
+      background-size: 32px 32px;
+      color: #e2e8f0;
+    }
+    .leaflet-control-attribution {
+      background: rgba(15, 23, 42, 0.78) !important;
+      color: #cbd5e1 !important;
+      font-size: 9px !important;
+      border-top-left-radius: 6px;
+    }
+    .leaflet-control-attribution a {
+      color: #fbbf24 !important;
+    }
+    .leaflet-control-zoom a {
+      background: rgba(15, 23, 42, 0.9) !important;
+      color: #f8fafc !important;
+      border-color: rgba(148, 163, 184, 0.25) !important;
+      width: 38px !important;
+      height: 38px !important;
+      line-height: 38px !important;
+      font-size: 20px !important;
+    }
+    .pin-dot {
+      width: 24px;
+      height: 24px;
+      border-radius: 50% 50% 50% 0;
+      background: #f59e0b;
+      border: 3px solid #ffffff;
+      transform: rotate(-45deg);
+      box-shadow: 0 3px 10px rgba(0,0,0,0.45);
+    }
+    .bookmark-dot {
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: #10b981;
+      border: 2.5px solid #ffffff;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.45);
+    }
+    .gps-dot {
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: #38bdf8;
+      border: 3px solid #ffffff;
+      box-shadow: 0 0 0 8px rgba(56, 189, 248, 0.25);
+    }
+  </style>
+</head>
+<body>
+  <div id="map"></div>
+  <script src="https://wakepact.local/leaflet.js"></script>
+  <script>
+    (function () {
+      var initialLat = 13.0827;
+      var initialLng = 80.2707;
+      var initialZoom = 12;
+
+      var map = L.map('map', {
+        zoomControl: true,
+        attributionControl: true
+      }).setView([initialLat, initialLng], initialZoom);
+
+      var osmLayer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 19,
+        attribution: '&copy; OpenStreetMap'
+      });
+
+      var satelliteLayer = L.tileLayer(
+        'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+        {
+          maxZoom: 19,
+          attribution: 'Tiles &copy; Esri'
+        }
+      );
+
+      var activeLayerName = 'map';
+      osmLayer.addTo(map);
+
+      var pinIcon = L.divIcon({
+        className: '',
+        html: '<div class="pin-dot"></div>',
+        iconSize: [24, 24],
+        iconAnchor: [12, 24]
+      });
+
+      var bookmarkIcon = L.divIcon({
+        className: '',
+        html: '<div class="bookmark-dot"></div>',
+        iconSize: [16, 16],
+        iconAnchor: [8, 8]
+      });
+
+      var gpsIcon = L.divIcon({
+        className: '',
+        html: '<div class="gps-dot"></div>',
+        iconSize: [18, 18],
+        iconAnchor: [9, 9]
+      });
+
+      var activePin = L.marker([initialLat, initialLng], { icon: pinIcon }).addTo(map);
+      var gpsMarker = null;
+      var bookmarksLayer = L.layerGroup().addTo(map);
+
+      function notifyPin(lat, lng) {
+        if (window.WakePactMap && typeof window.WakePactMap.onPinDropped === 'function') {
+          window.WakePactMap.onPinDropped(lat, lng);
+        }
+      }
+
+      function notifyViewport() {
+        var c = map.getCenter();
+        if (window.WakePactMap && typeof window.WakePactMap.onViewportChanged === 'function') {
+          window.WakePactMap.onViewportChanged(c.lat, c.lng, map.getZoom());
+        }
+      }
+
+      function notifyTileLoaded() {
+        if (window.WakePactMap && typeof window.WakePactMap.onTileEvent === 'function') {
+          window.WakePactMap.onTileEvent();
+        }
+      }
+
+      osmLayer.on('tileload', notifyTileLoaded);
+      satelliteLayer.on('tileload', notifyTileLoaded);
+
+      map.on('click', function (e) {
+        var lat = e.latlng.lat;
+        var lng = e.latlng.lng;
+        activePin.setLatLng([lat, lng]);
+        notifyPin(lat, lng);
+      });
+
+      map.on('moveend', notifyViewport);
+
+      window.srMapApi = {
+        setLayer: function (name) {
+          if (name === activeLayerName) return;
+          if (name === 'satellite') {
+            if (map.hasLayer(osmLayer)) map.removeLayer(osmLayer);
+            if (!map.hasLayer(satelliteLayer)) satelliteLayer.addTo(map);
+            activeLayerName = 'satellite';
+          } else {
+            if (map.hasLayer(satelliteLayer)) map.removeLayer(satelliteLayer);
+            if (!map.hasLayer(osmLayer)) osmLayer.addTo(map);
+            activeLayerName = 'map';
+          }
+        },
+        setViewAndPin: function (lat, lng, zoom) {
+          if (!isFinite(lat) || !isFinite(lng)) return;
+          var z = (typeof zoom === 'number' && isFinite(zoom)) ? zoom : map.getZoom();
+          activePin.setLatLng([lat, lng]);
+          map.setView([lat, lng], z, { animate: true });
+        },
+        setGpsLocation: function (lat, lng) {
+          if (!isFinite(lat) || !isFinite(lng)) return;
+          if (!gpsMarker) {
+            gpsMarker = L.marker([lat, lng], { icon: gpsIcon }).addTo(map);
+          } else {
+            gpsMarker.setLatLng([lat, lng]);
+          }
+          activePin.setLatLng([lat, lng]);
+          map.setView([lat, lng], 16, { animate: true });
+        },
+        setBookmarks: function (items) {
+          bookmarksLayer.clearLayers();
+          if (!Array.isArray(items)) return;
+          items.forEach(function (item) {
+            if (!item || !isFinite(item.lat) || !isFinite(item.lng)) return;
+            var marker = L.marker([item.lat, item.lng], { icon: bookmarkIcon });
+            var popupEl = document.createElement('div');
+            popupEl.textContent = String(item.name || 'Saved place');
+            marker.bindPopup(popupEl);
+            marker.on('click', function () {
+              activePin.setLatLng([item.lat, item.lng]);
+              notifyPin(item.lat, item.lng);
+            });
+            marker.addTo(bookmarksLayer);
+          });
+        },
+        invalidateSize: function () {
+          setTimeout(function () { map.invalidateSize(); }, 100);
+        }
+      };
+
+      setTimeout(notifyViewport, 200);
+    })();
+  </script>
+</body>
+</html>

@@ -30,12 +30,9 @@ class AlarmScheduler(private val context: Context) {
             triggerAtMillis = triggerAt,
             alarmId = alarm.id,
             alarmLabel = alarm.label,
-            graceSeconds = alarm.graceMinutes * 60L,
             snoozeCount = 0,
             isTestAlarm = false,
-            friendId = alarm.friendId ?: -1L,
             challengeType = alarm.challengeType,
-            customMessage = alarm.customMessage,
             snoozeMinutes = alarm.snoozeMinutes,
             maxSnoozes = alarm.maxSnoozes,
             vibrate = alarm.vibrate,
@@ -47,11 +44,8 @@ class AlarmScheduler(private val context: Context) {
 
     fun scheduleTestAlarm(
         delaySeconds: Long = 5L,
-        graceSeconds: Long = 20L,
-        friendId: Long? = null,
         label: String = "Test Wake-Up",
         challengeType: String = ChallengeType.HOLD,
-        customMessage: String = "",
         toneId: String = AlarmToneCatalog.DEFAULT_TONE_ID,
         customToneUri: String = "",
     ): Long {
@@ -61,12 +55,9 @@ class AlarmScheduler(private val context: Context) {
             triggerAtMillis = triggerAt,
             alarmId = TEST_ALARM_ID,
             alarmLabel = label,
-            graceSeconds = graceSeconds,
             snoozeCount = 0,
             isTestAlarm = true,
-            friendId = friendId ?: -1L,
             challengeType = challengeType,
-            customMessage = customMessage,
             snoozeMinutes = 1,
             maxSnoozes = 1,
             vibrate = true,
@@ -79,14 +70,11 @@ class AlarmScheduler(private val context: Context) {
     fun scheduleSnooze(
         alarmId: Long,
         alarmLabel: String,
-        graceSeconds: Long,
         snoozeMinutes: Int,
         maxSnoozes: Int,
         nextSnoozeCount: Int,
         isTestAlarm: Boolean,
-        friendId: Long,
         challengeType: String,
-        customMessage: String,
         vibrate: Boolean,
         toneId: String = AlarmToneCatalog.DEFAULT_TONE_ID,
         customToneUri: String = "",
@@ -98,12 +86,9 @@ class AlarmScheduler(private val context: Context) {
             triggerAtMillis = triggerAt,
             alarmId = alarmId,
             alarmLabel = alarmLabel,
-            graceSeconds = graceSeconds,
             snoozeCount = nextSnoozeCount,
             isTestAlarm = isTestAlarm,
-            friendId = friendId,
             challengeType = challengeType,
-            customMessage = customMessage,
             snoozeMinutes = snoozeMinutes,
             maxSnoozes = maxSnoozes,
             vibrate = vibrate,
@@ -153,12 +138,9 @@ class AlarmScheduler(private val context: Context) {
         triggerAtMillis: Long,
         alarmId: Long,
         alarmLabel: String,
-        graceSeconds: Long,
         snoozeCount: Int,
         isTestAlarm: Boolean,
-        friendId: Long,
         challengeType: String,
-        customMessage: String,
         snoozeMinutes: Int,
         maxSnoozes: Int,
         vibrate: Boolean,
@@ -170,12 +152,9 @@ class AlarmScheduler(private val context: Context) {
             action = AlarmReceiver.ACTION_ALARM_TRIGGER
             putExtra(EXTRA_ALARM_ID, alarmId)
             putExtra(EXTRA_ALARM_LABEL, alarmLabel)
-            putExtra(EXTRA_GRACE_SECONDS, graceSeconds)
             putExtra(EXTRA_SNOOZE_COUNT, snoozeCount)
             putExtra(EXTRA_IS_TEST_ALARM, isTestAlarm)
-            putExtra(EXTRA_FRIEND_ID, friendId)
             putExtra(EXTRA_CHALLENGE_TYPE, challengeType)
-            putExtra(EXTRA_CUSTOM_MESSAGE, customMessage)
             putExtra(EXTRA_SNOOZE_MINUTES, snoozeMinutes)
             putExtra(EXTRA_MAX_SNOOZES, maxSnoozes)
             putExtra(EXTRA_VIBRATE, vibrate)
@@ -197,7 +176,6 @@ class AlarmScheduler(private val context: Context) {
         )
 
         try {
-            // setAlarmClock reliably wakes Doze and works for alarm clocks on API 21+
             val info = AlarmManager.AlarmClockInfo(triggerAtMillis, showIntent)
             am.setAlarmClock(info, pendingIntent)
         } catch (_: SecurityException) {
@@ -219,12 +197,9 @@ class AlarmScheduler(private val context: Context) {
 
         const val EXTRA_ALARM_ID = "extra_alarm_id"
         const val EXTRA_ALARM_LABEL = "extra_alarm_label"
-        const val EXTRA_GRACE_SECONDS = "extra_grace_seconds"
         const val EXTRA_SNOOZE_COUNT = "extra_snooze_count"
         const val EXTRA_IS_TEST_ALARM = "extra_is_test_alarm"
-        const val EXTRA_FRIEND_ID = "extra_friend_id"
         const val EXTRA_CHALLENGE_TYPE = "extra_challenge_type"
-        const val EXTRA_CUSTOM_MESSAGE = "extra_custom_message"
         const val EXTRA_SNOOZE_MINUTES = "extra_snooze_minutes"
         const val EXTRA_MAX_SNOOZES = "extra_max_snoozes"
         const val EXTRA_VIBRATE = "extra_vibrate"

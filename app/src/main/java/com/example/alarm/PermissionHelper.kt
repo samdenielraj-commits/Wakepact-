@@ -12,19 +12,16 @@ import androidx.core.content.ContextCompat
 data class ReadinessStatus(
     val notificationsGranted: Boolean,
     val exactAlarmAllowed: Boolean,
-    val smsGranted: Boolean,
     val fullScreenIntentAllowed: Boolean,
-    val hasTelephony: Boolean,
 ) {
     val coreReadyCount: Int
         get() = listOf(
             notificationsGranted,
             exactAlarmAllowed,
-            smsGranted,
             fullScreenIntentAllowed,
         ).count { it }
 
-    val totalChecks: Int = 4
+    val totalChecks: Int = 3
 
     val allReady: Boolean
         get() = coreReadyCount == totalChecks
@@ -49,11 +46,6 @@ object PermissionHelper {
             true
         }
 
-        val smsGranted = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.SEND_SMS,
-        ) == PackageManager.PERMISSION_GRANTED
-
         val fullScreenIntentAllowed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             val nm = context.getSystemService(NotificationManager::class.java)
             nm?.canUseFullScreenIntent() == true
@@ -61,14 +53,10 @@ object PermissionHelper {
             true
         }
 
-        val hasTelephony = context.packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY)
-
         return ReadinessStatus(
             notificationsGranted = notificationsGranted,
             exactAlarmAllowed = exactAlarmAllowed,
-            smsGranted = smsGranted,
             fullScreenIntentAllowed = fullScreenIntentAllowed,
-            hasTelephony = hasTelephony,
         )
     }
 }

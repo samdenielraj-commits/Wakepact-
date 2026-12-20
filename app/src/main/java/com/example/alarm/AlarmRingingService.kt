@@ -9,10 +9,10 @@ import android.os.IBinder
 import com.example.WakePactApp
 
 /**
- * Thin foreground-service wrapper that keeps the WakePact process prioritized
- * while an alarm is ringing. All alarm state, audio, vibration, countdown, and
- * SMS escalation live in [AlarmRingingController] so the app never crashes if
- * Android restricts background `startForegroundService()` calls.
+ * Thin foreground-service wrapper that keeps the SR WakePact process prioritized
+ * while an alarm is ringing. All alarm state, audio, and vibration live in
+ * [AlarmRingingController] so the app never crashes if Android restricts
+ * background `startForegroundService()` calls.
  */
 class AlarmRingingService : Service() {
 
@@ -44,13 +44,6 @@ class AlarmRingingService : Service() {
                 controller.snooze()
                 stopSelf()
             }
-            ACTION_SEND_ALL_CLEAR -> {
-                controller.sendAllClear()
-            }
-            ACTION_CLOSE_AFTER_ALERT -> {
-                controller.closeAfterAlert()
-                stopSelf()
-            }
             else -> {
                 if (!controller.isRinging()) {
                     stopSelf()
@@ -73,7 +66,6 @@ class AlarmRingingService : Service() {
             }
             true
         } catch (_: Exception) {
-            // Gracefully yield if the OS blocks foreground promotion (API 31+ / 34+ restrictions)
             false
         }
     }
@@ -89,7 +81,5 @@ class AlarmRingingService : Service() {
         const val ACTION_START = "com.example.wakepact.ACTION_START_RINGING"
         const val ACTION_DISMISS = "com.example.wakepact.ACTION_DISMISS_RINGING"
         const val ACTION_SNOOZE = "com.example.wakepact.ACTION_SNOOZE_RINGING"
-        const val ACTION_SEND_ALL_CLEAR = "com.example.wakepact.ACTION_SEND_ALL_CLEAR"
-        const val ACTION_CLOSE_AFTER_ALERT = "com.example.wakepact.ACTION_CLOSE_AFTER_ALERT"
     }
 }

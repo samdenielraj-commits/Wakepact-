@@ -1,13 +1,16 @@
 package com.example.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,28 +24,29 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForwardIos
 import androidx.compose.material.icons.rounded.Alarm
+import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.Notifications
-import androidx.compose.material.icons.rounded.Sms
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -51,31 +55,24 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.AppInfo
-import com.example.alarm.ServerHealthResult
 import com.example.data.ChallengeType
 import com.example.ui.MainUiState
-import com.example.ui.components.SmsPreviewBubble
 import com.example.ui.components.challengeLabel
 import com.example.ui.theme.LocalSemanticColors
 import com.example.ui.theme.ThemeMode
-import com.example.util.TimeUtils
 
 @Composable
 fun SettingsScreen(
     uiState: MainUiState,
-    serverHealth: ServerHealthResult?,
     onRequestNotifications: () -> Unit,
-    onRequestSmsPermission: () -> Unit,
-    onUpdateSmsApiBaseUrl: (String) -> Unit,
-    onCheckServerHealth: (String) -> Unit,
-    onUpdateDefaultMessage: (String) -> Unit,
-    onUpdateAllClearMessage: (String) -> Unit,
-    onUpdateDefaultGrace: (Int) -> Unit,
     onUpdateDefaultChallenge: (String) -> Unit,
     onUpdateUse24Hour: (Boolean) -> Unit,
     onUpdateThemeMode: (ThemeMode) -> Unit,
@@ -83,24 +80,7 @@ fun SettingsScreen(
 ) {
     val context = LocalContext.current
     val semantic = LocalSemanticColors.current
-
-    var smsApiUrl by remember(uiState.preferences.smsApiBaseUrl) {
-        mutableStateOf(uiState.preferences.smsApiBaseUrl)
-    }
-    var alertTemplate by remember(uiState.preferences.defaultMessageTemplate) {
-        mutableStateOf(uiState.preferences.defaultMessageTemplate)
-    }
-    var allClearTemplate by remember(uiState.preferences.allClearTemplate) {
-        mutableStateOf(uiState.preferences.allClearTemplate)
-    }
-
-    val sampleFriend = uiState.friends.firstOrNull { it.isPrimary }?.name ?: "Maya"
-    val previewMsg = TimeUtils.formatMessageTemplate(
-        template = alertTemplate,
-        friendName = sampleFriend,
-        alarmLabel = "Morning Run",
-        alarmTime = TimeUtils.formatFullTime(7, 0, uiState.preferences.use24HourFormat),
-    )
+    var showCreatorDialog by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = Modifier
@@ -117,87 +97,15 @@ fun SettingsScreen(
         item {
             Column {
                 Text(
-                    text = "Safety & Defaults",
+                    text = "Settings & Defaults",
                     style = MaterialTheme.typography.headlineLarge,
                     color = MaterialTheme.colorScheme.onBackground,
                 )
                 Text(
-                    text = "Make sure SR WakePact can wake & alert reliably",
+                    text = "Configure permissions, alarm defaults, and appearance",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-            }
-        }
-
-        // SMS Backend API Endpoint (Twilio / MSG91 Relay)
-        item {
-            Surface(
-                shape = RoundedCornerShape(24.dp),
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .border(1.dp, semantic.cardBorder, RoundedCornerShape(24.dp)),
-            ) {
-                Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Text("SMS Backend API", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        text = "Missed alarms POST { to, message, alarmLabel, time } to /api/send-sms. Keep Twilio or MSG91 keys strictly on your Node/Express server.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    OutlinedTextField(
-                        value = smsApiUrl,
-                        onValueChange = { smsApiUrl = it.trim() },
-                        label = { Text("Server Base URL") },
-                        placeholder = { Text("https://your-wakepact-sms.run.app") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("sms_api_url_input"),
-                    )
-                    if (serverHealth != null) {
-                        val healthColor = if (serverHealth.ok && serverHealth.configured) {
-                            semantic.awake
-                        } else if (serverHealth.ok) {
-                            semantic.warning
-                        } else {
-                            semantic.alert
-                        }
-                        Text(
-                            text = serverHealth.message,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = healthColor,
-                            modifier = Modifier.testTag("sms_health_status"),
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        FilledTonalButton(
-                            onClick = { onUpdateSmsApiBaseUrl(smsApiUrl) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("save_sms_api_url_button"),
-                            shape = RoundedCornerShape(14.dp),
-                        ) {
-                            Text("Save URL")
-                        }
-                        OutlinedButton(
-                            onClick = { onCheckServerHealth(smsApiUrl) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("check_server_health_button"),
-                            shape = RoundedCornerShape(14.dp),
-                        ) {
-                            Text("Check Health")
-                        }
-                    }
-                }
             }
         }
 
@@ -246,19 +154,6 @@ fun SettingsScreen(
                     )
                     HorizontalDivider(color = semantic.cardBorder.copy(alpha = 0.6f), modifier = Modifier.padding(horizontal = 16.dp))
                     PermissionRow(
-                        icon = Icons.Rounded.Sms,
-                        title = "Automatic SMS Alerting",
-                        subtitle = when {
-                            !uiState.readiness.hasTelephony -> "Device has no SMS radio (manual fallback ready)"
-                            uiState.readiness.smsGranted -> "Allowed for background friend alerts"
-                            else -> "Tap to grant SEND_SMS permission"
-                        },
-                        granted = uiState.readiness.smsGranted,
-                        onClick = onRequestSmsPermission,
-                        testTag = "perm_sms_row",
-                    )
-                    HorizontalDivider(color = semantic.cardBorder.copy(alpha = 0.6f), modifier = Modifier.padding(horizontal = 16.dp))
-                    PermissionRow(
                         icon = Icons.Rounded.Fullscreen,
                         title = "Full-Screen Lock Alarm",
                         subtitle = if (uiState.readiness.fullScreenIntentAllowed) "Can wake screen while locked" else "Tap to allow full-screen alarm",
@@ -280,67 +175,6 @@ fun SettingsScreen(
             }
         }
 
-        // Default Message Templates
-        item {
-            Surface(
-                shape = RoundedCornerShape(24.dp),
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .border(1.dp, semantic.cardBorder, RoundedCornerShape(24.dp)),
-            ) {
-                Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Text("Default Alert Message", style = MaterialTheme.typography.titleMedium)
-                    OutlinedTextField(
-                        value = alertTemplate,
-                        onValueChange = { alertTemplate = it.take(240) },
-                        minLines = 2,
-                        maxLines = 4,
-                        supportingText = { Text("Tokens: {name}, {time}, {label}") },
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("default_message_input"),
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("{name}", "{time}", "{label}").forEach { token ->
-                            FilterChip(
-                                selected = false,
-                                onClick = { alertTemplate = "$alertTemplate $token".trim() },
-                                label = { Text(token) },
-                            )
-                        }
-                    }
-                    SmsPreviewBubble(recipientName = sampleFriend, messageText = previewMsg)
-                    OutlinedTextField(
-                        value = allClearTemplate,
-                        onValueChange = { allClearTemplate = it.take(200) },
-                        label = { Text("\"I'm Awake\" follow-up message") },
-                        minLines = 2,
-                        maxLines = 3,
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Button(
-                        onClick = {
-                            onUpdateDefaultMessage(alertTemplate.trim())
-                            onUpdateAllClearMessage(allClearTemplate.trim())
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(50.dp)
-                            .testTag("save_templates_button"),
-                        shape = RoundedCornerShape(16.dp),
-                    ) {
-                        Text("Save Message Templates")
-                    }
-                }
-            }
-        }
-
         // Default Alarm Behavior
         item {
             Surface(
@@ -355,24 +189,6 @@ fun SettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Text("Alarm Defaults", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        text = "Default grace period",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        listOf(1, 2, 3, 5, 10, 15).forEach { min ->
-                            FilterChip(
-                                selected = uiState.preferences.defaultGraceMinutes == min,
-                                onClick = { onUpdateDefaultGrace(min) },
-                                label = { Text("$min min") },
-                            )
-                        }
-                    }
-
                     Text(
                         text = "Default wake-up challenge",
                         style = MaterialTheme.typography.bodySmall,
@@ -431,7 +247,7 @@ fun SettingsScreen(
             }
         }
 
-        // About Section
+        // About & Creator Section
         item {
             Surface(
                 shape = RoundedCornerShape(22.dp),
@@ -441,30 +257,222 @@ fun SettingsScreen(
                     .border(1.dp, semantic.cardBorder, RoundedCornerShape(22.dp))
                     .testTag("settings_about_card"),
             ) {
-                Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Text(
-                        text = "About",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
+                Column(modifier = Modifier.padding(vertical = 8.dp)) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = "About",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = AppInfo.APP_NAME,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "Created by ${AppInfo.APP_CREATOR}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag("about_creator_credit"),
+                        )
+                    }
+
+                    HorizontalDivider(
+                        color = semantic.cardBorder.copy(alpha = 0.6f),
+                        modifier = Modifier.padding(horizontal = 16.dp),
                     )
-                    Text(
-                        text = AppInfo.APP_NAME,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = "Created by ${AppInfo.APP_CREATOR}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.testTag("about_creator_credit"),
-                    )
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showCreatorDialog = true }
+                            .padding(horizontal = 18.dp, vertical = 14.dp)
+                            .testTag("settings_creator_row"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primaryContainer),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Person,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Creator",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = AppInfo.APP_CREATOR,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowForwardIos,
+                            contentDescription = "Open creator details",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
                 }
             }
         }
     }
+
+    if (showCreatorDialog) {
+        CreatorInfoDialog(
+            onDismiss = { showCreatorDialog = false },
+            onCopyPhone = {
+                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                cm?.setPrimaryClip(ClipData.newPlainText("Creator phone", AppInfo.CREATOR_PHONE))
+                Toast.makeText(context, "Copied ${AppInfo.CREATOR_PHONE}", Toast.LENGTH_SHORT).show()
+            },
+            onCallPhone = {
+                val opened = openDialer(context, AppInfo.CREATOR_PHONE)
+                if (!opened) {
+                    Toast.makeText(context, "Could not open phone dialer", Toast.LENGTH_SHORT).show()
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun CreatorInfoDialog(
+    onDismiss: () -> Unit,
+    onCopyPhone: () -> Unit,
+    onCallPhone: () -> Unit,
+) {
+    val semantic = LocalSemanticColors.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        title = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(84.dp)
+                        .clip(RoundedCornerShape(26.dp))
+                        .background(
+                            Brush.linearGradient(
+                                colors = listOf(
+                                    MaterialTheme.colorScheme.primary,
+                                    MaterialTheme.colorScheme.tertiary,
+                                )
+                            )
+                        )
+                        .border(
+                            width = 2.dp,
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+                            shape = RoundedCornerShape(26.dp),
+                        )
+                        .testTag("creator_avatar"),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = AppInfo.CREATOR_INITIALS,
+                        style = MaterialTheme.typography.headlineLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                    )
+                }
+                Text(
+                    text = AppInfo.APP_CREATOR,
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = "Creator of ${AppInfo.APP_NAME}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, semantic.cardBorder, RoundedCornerShape(16.dp)),
+                ) {
+                    Text(
+                        text = AppInfo.CREATOR_PHONE,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 12.dp, horizontal = 16.dp)
+                            .testTag("creator_phone_text"),
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = onCopyPhone,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("creator_copy_phone_button"),
+                    ) {
+                        Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Copy")
+                    }
+                    Button(
+                        onClick = onCallPhone,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("creator_call_phone_button"),
+                    ) {
+                        Icon(Icons.Rounded.Call, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Call")
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("creator_dialog_close_button"),
+            ) {
+                Text("Close")
+            }
+        },
+    )
 }
 
 @Composable
@@ -518,7 +526,17 @@ private fun PermissionRow(
     }
 }
 
-private fun openAppNotificationSettings(context: android.content.Context) {
+private fun openDialer(context: Context, phone: String): Boolean {
+    return runCatching {
+        val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:${Uri.encode(phone.trim())}")).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+        true
+    }.getOrDefault(false)
+}
+
+private fun openAppNotificationSettings(context: Context) {
     runCatching {
         val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
             putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)

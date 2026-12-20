@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.Calculate
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CurrencyExchange
 import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -43,13 +44,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.CalcHistoryEntry
 import com.example.data.CalendarUiData
+import com.example.data.MapUiData
 import com.example.tools.ExchangeRateState
+import com.example.tools.MapTileCache
 import com.example.tools.RateSource
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.LocalSemanticColors
 
 enum class ActiveTool(val id: String, val title: String) {
     CALENDAR("calendar", "Calendar"),
+    MAPS("maps", "Maps"),
     CALCULATOR("calculator", "Calculator"),
     COMPASS("compass", "Compass"),
     EXCHANGE("exchange", "Exchange Rate"),
@@ -70,6 +74,11 @@ fun ToolsScreen(
     onClearCalcHistory: () -> Unit,
     exchangeState: ExchangeRateState,
     onRefreshExchangeRates: () -> Unit,
+    mapData: MapUiData,
+    mapTileCache: MapTileCache,
+    onSaveMapViewport: (lat: Double, lng: Double, zoom: Int) -> Unit,
+    onAddMapBookmark: (name: String, lat: Double, lng: Double) -> Unit,
+    onDeleteMapBookmark: (id: String) -> Unit,
     contentPadding: PaddingValues = PaddingValues(0.dp),
 ) {
     val semantic = LocalSemanticColors.current
@@ -116,6 +125,14 @@ fun ToolsScreen(
                     onDeleteNote = onDeleteCalendarNote,
                     onImportJsonUri = onImportCalendarJson,
                     onExportJsonUri = onExportCalendarJson,
+                    contentPadding = innerBottom,
+                )
+                ActiveTool.MAPS -> MapsToolView(
+                    mapData = mapData,
+                    tileCache = mapTileCache,
+                    onSaveViewport = onSaveMapViewport,
+                    onAddBookmark = onAddMapBookmark,
+                    onDeleteBookmark = onDeleteMapBookmark,
                     contentPadding = innerBottom,
                 )
                 ActiveTool.CALCULATOR -> CalculatorToolView(
@@ -182,6 +199,24 @@ fun ToolsScreen(
                 accent = MaterialTheme.colorScheme.primary,
                 onClick = { onSelectTool(ActiveTool.CALENDAR) },
                 testTag = "tool_card_calendar",
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(142.dp),
+            )
+        }
+
+        // Featured Maps Card
+        item {
+            val savedCount = mapData.bookmarks.size
+            val mapBadge = if (savedCount > 0) "$savedCount saved" else "Offline Cache"
+            ToolHubCard(
+                title = "Maps",
+                subtitle = "Leaflet Map, Satellite, Street View, GPS, search, bookmarks & offline tiles",
+                badgeText = mapBadge,
+                icon = Icons.Rounded.Map,
+                accent = semantic.awake,
+                onClick = { onSelectTool(ActiveTool.MAPS) },
+                testTag = "tool_card_maps",
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(142.dp),
